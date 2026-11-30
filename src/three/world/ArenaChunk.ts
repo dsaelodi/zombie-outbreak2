@@ -210,17 +210,34 @@ export class ArenaChunk {
     archLint.position.set(0, 9.2, -41.0);
     this.root.add(archPillarL, archPillarR, archLint);
 
-    const doorMat = this.tMat(new THREE.MeshStandardMaterial({ color: 0x1e2024, metalness: 0.7, roughness: 0.45 }));
+    const doorBarMat = this.tMat(
+      new THREE.MeshStandardMaterial({ color: 0x5b6068, metalness: 0.82, roughness: 0.32 })
+    );
     const makeExitWing = (hingeX: number, sign: number): THREE.Group => {
       const g = new THREE.Group();
       g.position.set(hingeX, 0, -41.0);
-      const panel = new THREE.Mesh(this.tGeo(new THREE.BoxGeometry(4.0, 8.0, 0.55)), doorMat);
-      panel.position.set(sign * 2.0, 4.0, 0);
+      const addBar = (width: number, height: number, depth: number, x: number, y: number): void => {
+        const bar = new THREE.Mesh(
+          this.tGeo(new THREE.BoxGeometry(width, height, depth)),
+          doorBarMat
+        );
+        bar.position.set(x, y, 0);
+        bar.castShadow = true;
+        g.add(bar);
+      };
+
+      for (let i = 0; i <= 8; i++) {
+        addBar(0.14, 8.0, 0.18, sign * (0.12 + i * 0.47), 4.0);
+      }
+      addBar(3.9, 0.2, 0.24, sign * 2.0, 0.12);
+      addBar(3.9, 0.2, 0.24, sign * 2.0, 7.88);
+      addBar(3.9, 0.16, 0.22, sign * 2.0, 4.0);
+
       const brace = new THREE.Mesh(this.tGeo(new THREE.BoxGeometry(3.8, 0.42, 0.72)), gateFrameMat);
       brace.position.set(sign * 2.0, 2.8, 0);
       const topBrace = new THREE.Mesh(this.tGeo(new THREE.BoxGeometry(3.8, 0.36, 0.68)), gateFrameMat);
       topBrace.position.set(sign * 2.0, 6.2, 0);
-      g.add(panel, brace, topBrace);
+      g.add(brace, topBrace);
       this.root.add(g);
       return g;
     };
