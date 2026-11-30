@@ -124,6 +124,10 @@ export class CorridorChunks {
   private elevatorInteriorLight: THREE.PointLight | null = null;
   private elevatorEmergencyLight: THREE.PointLight | null = null;
   private elevatorCeilingLamp: THREE.MeshStandardMaterial | null = null;
+  private elevatorTrimMat: THREE.MeshStandardMaterial | null = null;
+  private elevatorGrateMat: THREE.MeshStandardMaterial | null = null;
+  private shaftRoomFloor: THREE.Group | null = null;
+  private elevatorCageY = 0;
   private elevatorSparkPoints: THREE.Points | null = null;
   private elevatorDescending = false;
   private elevatorSpeedFactor = 0;
@@ -1220,10 +1224,11 @@ export class CorridorChunks {
       cageMat
     );
     elevBackBottom.position.set(0, 0.26, -387.5);
-    const elevL = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.3, 4.5, 7.2)), cageMat);
-    elevL.position.set(-3.55, 2.15, -384);
-    const elevR = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.3, 4.5, 7.2)), cageMat);
-    elevR.position.set(3.55, 2.15, -384);
+    // Side walls: solid lower skirt (0..1.35) + solid upper band (3.55..4.25); the middle is now a glass window
+    const elevL = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.3, 1.35, 7.2)), cageMat);
+    elevL.position.set(-3.55, 0.675, -384);
+    const elevR = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.3, 1.35, 7.2)), cageMat);
+    elevR.position.set(3.55, 0.675, -384);
     const elevControl = new THREE.Mesh(
       this.tracker.geo(new THREE.BoxGeometry(0.16, 1.0, 0.12)),
       frameSteelMat
@@ -1249,6 +1254,255 @@ export class CorridorChunks {
       elevFloorStripMat
     );
     elevFloorStrip.position.set(0, 0.0175, -381.1);
+
+    // ---------- Improved lift interior: diamond-plate floor, glowing grate, windowed side walls ----------
+    const TAU2 = Math.PI * 2;
+    const diamondTex = makeCanvasTex(
+      this.tracker,
+      128,
+      128,
+      (ctx) => {
+        ctx.fillStyle = '#2b3138';
+        ctx.fillRect(0, 0, 128, 128);
+        for (let gy = 0; gy < 4; gy++) {
+          for (let gx = 0; gx < 4; gx++) {
+            ctx.save();
+            ctx.translate(gx * 32 + 16, gy * 32 + 16);
+            ctx.rotate(((gx + gy) % 2 === 0 ? 1 : -1) * (Math.PI / 4));
+            ctx.fillStyle = '#171b20';
+            ctx.beginPath();
+            ctx.ellipse(1.5, 1.5, 10, 3.4, 0, 0, TAU2);
+            ctx.fill();
+            ctx.fillStyle = '#5d6975';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 10, 3.4, 0, 0, TAU2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      },
+      maxAniso,
+      6,
+      6
+    );
+    const grateTex = makeCanvasTex(
+      this.tracker,
+      128,
+      128,
+      (ctx) => {
+        ctx.fillStyle = '#e07a14';
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillStyle = '#12161a';
+        for (let i = 0; i < 128; i += 16) {
+          ctx.fillRect(i, 0, 5, 128);
+          ctx.fillRect(0, i, 128, 5);
+        }
+      },
+      maxAniso,
+      5,
+      7
+    );
+    const drawHazard = (ctx: CanvasRenderingContext2D): void => {
+      ctx.fillStyle = '#d9a21b';
+      ctx.fillRect(0, 0, 128, 32);
+      ctx.fillStyle = '#14171a';
+      for (let x = -32; x < 160; x += 32) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 16, 0);
+        ctx.lineTo(x, 32);
+        ctx.lineTo(x - 16, 32);
+        ctx.closePath();
+        ctx.fill();
+      }
+    };
+    const hazardLongTex = makeCanvasTex(this.tracker, 128, 32, drawHazard, maxAniso, 14, 1);
+    const makePanelTex = (h: number, withDetail: boolean): THREE.CanvasTexture =>
+      makeCanvasTex(
+        this.tracker,
+        512,
+        h,
+        (ctx) => {
+          ctx.fillStyle = '#2a3036';
+          ctx.fillRect(0, 0, 512, h);
+          for (let p = 0; p < 4; p++) {
+            const x = p * 128;
+            ctx.fillStyle = p % 2 === 0 ? '#323a42' : '#2b323a';
+            ctx.fillRect(x + 3, 3, 122, h - 6);
+            ctx.fillStyle = '#161a1e';
+            for (const [rx, ry] of [
+              [x + 10, 10],
+              [x + 118, 10],
+              [x + 10, h - 10],
+              [x + 118, h - 10],
+            ]) {
+              ctx.beginPath();
+              ctx.arc(rx, ry, 3, 0, TAU2);
+              ctx.fill();
+            }
+            if (withDetail && p % 2 === 1) {
+              ctx.fillStyle = '#0b0e11';
+              for (let v = 0; v < 5; v++) ctx.fillRect(x + 24, 20 + v * 11, 80, 6);
+            }
+            ctx.fillStyle = '#161a1e';
+            ctx.fillRect(x, 0, 3, h);
+          }
+          if (withDetail) {
+            ctx.fillStyle = '#d9a21b';
+            ctx.fillRect(0, h - 12, 512, 12);
+            ctx.fillStyle = '#14171a';
+            for (let x = -12; x < 540; x += 24) {
+              ctx.beginPath();
+              ctx.moveTo(x, h - 12);
+              ctx.lineTo(x + 12, h - 12);
+              ctx.lineTo(x, h);
+              ctx.lineTo(x - 12, h);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+        },
+        maxAniso
+      );
+
+    const floorPlateMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({
+        map: diamondTex,
+        metalness: 0.7,
+        roughness: 0.42,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const grateMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({
+        map: grateTex,
+        emissiveMap: grateTex,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.55,
+        metalness: 0.5,
+        roughness: 0.5,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const hazardMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({
+        map: hazardLongTex,
+        roughness: 0.6,
+        metalness: 0.3,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const lowerPanelMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ map: makePanelTex(96, true), metalness: 0.55, roughness: 0.5 })
+    );
+    const upperPanelMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ map: makePanelTex(48, false), metalness: 0.55, roughness: 0.5 })
+    );
+    const sideGlassMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8fb4bc,
+        metalness: 0.3,
+        roughness: 0.1,
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const railMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0xa5b0bc, metalness: 0.9, roughness: 0.25 })
+    );
+    const trimMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.4 })
+    );
+    this.elevatorTrimMat = trimMat;
+    this.elevatorGrateMat = grateMat;
+
+    const liftExtras: THREE.Object3D[] = [];
+    const flatPlane = (w: number, d: number, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+      const m = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(w, d)), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, y, z);
+      return m;
+    };
+    // Floor: diamond plate base, central glowing grate, hazard border on all four edges
+    liftExtras.push(flatPlane(6.8, 6.8, floorPlateMat, 0, 0.008, -384));
+    liftExtras.push(flatPlane(3.4, 4.6, grateMat, 0, 0.011, -384.4));
+    for (const z of [-380.76, -387.24]) {
+      liftExtras.push(flatPlane(6.8, 0.28, hazardMat, 0, 0.011, z));
+    }
+    const hazardSideTex = makeCanvasTex(this.tracker, 128, 32, drawHazard, maxAniso, 14, 1);
+    const hazardSideMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({
+        map: hazardSideTex,
+        roughness: 0.6,
+        metalness: 0.3,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    for (const s of [-1, 1]) {
+      const strip = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(6.8, 0.28)), hazardSideMat);
+      strip.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+      strip.position.set(s * 3.26, 0.011, -384);
+      liftExtras.push(strip);
+    }
+
+    const winPostGeo = this.tracker.geo(new THREE.BoxGeometry(0.34, 2.2, 0.22));
+    const sillGeo = this.tracker.geo(new THREE.BoxGeometry(0.1, 0.06, 7.0));
+    const railGeo = this.tracker.geo(new THREE.CylinderGeometry(0.035, 0.035, 6.4, 8));
+    const bracketGeo = this.tracker.geo(new THREE.BoxGeometry(0.2, 0.06, 0.06));
+    const baseLightGeo = this.tracker.geo(new THREE.BoxGeometry(0.04, 0.05, 6.6));
+    const lowerPanelGeo = this.tracker.geo(new THREE.PlaneGeometry(7.0, 1.3));
+    const upperPanelGeo = this.tracker.geo(new THREE.PlaneGeometry(7.0, 0.68));
+    const glassPaneGeo = this.tracker.geo(new THREE.BoxGeometry(0.06, 2.2, 7.0));
+    const upperBandGeo = this.tracker.geo(new THREE.BoxGeometry(0.3, 0.7, 7.2));
+    for (const s of [-1, 1]) {
+      const inwardYaw = -s * (Math.PI / 2);
+      const upperBand = new THREE.Mesh(upperBandGeo, cageMat);
+      upperBand.position.set(s * 3.55, 3.9, -384);
+      const glass = new THREE.Mesh(glassPaneGeo, sideGlassMat);
+      glass.position.set(s * 3.55, 2.45, -384);
+      const lowerPanel = new THREE.Mesh(lowerPanelGeo, lowerPanelMat);
+      lowerPanel.position.set(s * 3.39, 0.68, -384);
+      lowerPanel.rotation.y = inwardYaw;
+      const upperPanel = new THREE.Mesh(upperPanelGeo, upperPanelMat);
+      upperPanel.position.set(s * 3.39, 3.9, -384);
+      upperPanel.rotation.y = inwardYaw;
+      liftExtras.push(upperBand, glass, lowerPanel, upperPanel);
+
+      for (const pz of [-387.4, -385.75, -384, -382.25, -380.6]) {
+        const post = new THREE.Mesh(winPostGeo, frameSteelMat);
+        post.position.set(s * 3.55, 2.45, pz);
+        liftExtras.push(post);
+      }
+      for (const sy of [1.38, 3.52]) {
+        const sill = new THREE.Mesh(sillGeo, trimMat);
+        sill.position.set(s * 3.4, sy, -384);
+        liftExtras.push(sill);
+      }
+      const baseLight = new THREE.Mesh(baseLightGeo, trimMat);
+      baseLight.position.set(s * 3.37, 0.15, -384);
+      liftExtras.push(baseLight);
+
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(s * 3.22, 1.02, -384);
+      liftExtras.push(rail);
+      for (const bz of [-386.9, -385.2, -382.8, -381.1]) {
+        const bracket = new THREE.Mesh(bracketGeo, railMat);
+        bracket.position.set(s * 3.3, 1.02, bz);
+        liftExtras.push(bracket);
+      }
+    }
+
     const cageLight = new THREE.PointLight(0xfef08a, 15, 13, 1.4);
     cageLight.position.set(0, 3.9, -384);
     const emergencyLight = new THREE.PointLight(0xef4444, 0, 8, 1.8);
@@ -1286,6 +1540,7 @@ export class CorridorChunks {
       emergencyLight,
       sparkPoints
     );
+    for (const o of liftExtras) playerCage.add(o);
     this.root.add(playerCage);
     this.playerElevatorCage = playerCage;
     this.elevatorInteriorLight = cageLight;
@@ -1334,14 +1589,92 @@ export class CorridorChunks {
       const lamp = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.65, 0.28, 0.28)), warnMat);
       lamp.position.set(i % 2 === 0 ? -3.1 : 3.1, y + 0.5, -388.25);
       shaftGroup.add(beam, lamp);
+
+      // Side beams so the scrolling motion is also visible through the new side windows
+      for (const sx of [-4.9, 4.9]) {
+        const sideBeam = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.4, 0.4, 7.6)), shaftMat);
+        sideBeam.position.set(sx, y + 2, -384.4);
+        shaftGroup.add(sideBeam);
+      }
     }
     this.root.add(shaftGroup);
     this.elevatorShaftRibs = shaftGroup;
 
-    this.buildElevatorShaftDisplays();
+    // ---------- Close every opening around the lift (no more holes / void beside the cabin) ----------
+    const shaftWallTex = makeCanvasTex(
+      this.tracker,
+      128,
+      256,
+      (ctx) => {
+        ctx.fillStyle = '#1f272d';
+        ctx.fillRect(0, 0, 128, 256);
+        ctx.fillStyle = '#2b353c';
+        ctx.fillRect(4, 4, 120, 120);
+        ctx.fillRect(4, 132, 120, 120);
+        ctx.fillStyle = '#10151a';
+        ctx.fillRect(0, 126, 128, 5);
+        for (const [rx, ry] of [
+          [12, 12],
+          [116, 12],
+          [12, 116],
+          [116, 116],
+          [12, 140],
+          [116, 140],
+          [12, 244],
+          [116, 244],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      },
+      maxAniso,
+      3,
+      1
+    );
+    const shaftWallMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ map: shaftWallTex, metalness: 0.55, roughness: 0.55 })
+    );
+    const shaftSolid = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material
+    ): THREE.Mesh => {
+      const m = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(w, h, d)), mat);
+      m.position.set(x, y, z);
+      return m;
+    };
+    this.root.add(
+      // Corridor end wall to the LEFT of the lift entrance (was open void) + lintel above the portal
+      shaftSolid(5.9, 6.2, 0.4, -6.85, 3.1, -380.5, wallMat),
+      shaftSolid(7.9, 1.325, 0.4, 0, 5.5375, -380.5, wallMat),
+      // Thin band above the freight bay header so the ceiling line is closed on the right too
+      shaftSolid(5.9, 0.25, 0.5, 6.85, 6.075, -379.3, wallMat),
+      // Shaft side walls: left of the cabin, and right of the cabin behind the freight bay
+      shaftSolid(0.4, 6.2, 8.5, -5.6, 3.1, -384.5, shaftWallMat),
+      shaftSolid(0.4, 6.2, 3.3, 5.6, 3.1, -387.05, shaftWallMat),
+      // Front wall of the display room on both sides of the shaft opening
+      shaftSolid(4.2, 6.2, 0.4, -7.7, 3.1, -388.8, shaftWallMat),
+      shaftSolid(4.2, 6.2, 0.4, 7.7, 3.1, -388.8, shaftWallMat),
+      // Shaft ceiling above the cabin
+      shaftSolid(11.2, 0.3, 8.4, 0, 6.05, -384.5, shaftWallMat)
+    );
+    // Vertical guide rails on the new left wall (outside the scrolling side beams)
+    const leftGuideMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.88, roughness: 0.3 })
+    );
+    for (const gz of [-382.2, -386.2]) {
+      this.root.add(shaftSolid(0.22, 6.2, 0.22, -5.3, 3.1, gz, leftGuideMat));
+    }
+
+    this.buildElevatorShaftDisplays(maxAniso);
   }
 
-  private buildElevatorShaftDisplays(): void {
+  private buildElevatorShaftDisplays(maxAniso: number): void {
     const tubeSpecs = [
       { x: -4.8, z: -393, pose: 0, fluid: 0x10b981, scale: 0.88 },
       { x: 4.8, z: -393, pose: 1, fluid: 0x0ea5e9, scale: 0.92 },
@@ -1457,6 +1790,106 @@ export class CorridorChunks {
     displayGlass.position.set(0, 1.75, 1.6);
     fossilGroup.add(displayGlass);
     this.root.add(fossilGroup);
+
+    // ---------- Display room enclosure: floor (was missing), side walls, back wall, ceiling ----------
+    const roomFloorTex = makeCanvasTex(
+      this.tracker,
+      256,
+      256,
+      (ctx) => {
+        ctx.fillStyle = '#1b262b';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 260; i++) {
+          const v = 30 + ((i * 37) % 22);
+          ctx.fillStyle = `rgba(${v},${v + 8},${v + 12},0.35)`;
+          ctx.fillRect((i * 71) % 256, (i * 131) % 256, 4, 3);
+        }
+        ctx.strokeStyle = '#0c1316';
+        ctx.lineWidth = 4;
+        for (let i = 0; i <= 256; i += 64) {
+          ctx.beginPath();
+          ctx.moveTo(i, 0);
+          ctx.lineTo(i, 256);
+          ctx.moveTo(0, i);
+          ctx.lineTo(256, i);
+          ctx.stroke();
+        }
+      },
+      maxAniso,
+      10,
+      14
+    );
+    const roomWallTex = makeCanvasTex(
+      this.tracker,
+      128,
+      256,
+      (ctx) => {
+        ctx.fillStyle = '#1f272d';
+        ctx.fillRect(0, 0, 128, 256);
+        ctx.fillStyle = '#2a343b';
+        ctx.fillRect(4, 4, 120, 248);
+        ctx.fillStyle = '#10151a';
+        ctx.fillRect(0, 0, 4, 256);
+        for (let y = 20; y < 256; y += 48) {
+          ctx.beginPath();
+          ctx.arc(14, y, 3, 0, Math.PI * 2);
+          ctx.arc(114, y, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      },
+      maxAniso,
+      8,
+      1
+    );
+    const roomFloorMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ map: roomFloorTex, roughness: 0.5, metalness: 0.3 })
+    );
+    const roomWallMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ map: roomWallTex, roughness: 0.6, metalness: 0.5 })
+    );
+    const roomCeilMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x0f1519, roughness: 0.85, side: THREE.DoubleSide })
+    );
+    const guideStripMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 1.2 })
+    );
+    const ceilLampMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0xcffafe, emissive: 0x67e8f9, emissiveIntensity: 1.6 })
+    );
+
+    // Floor group is toggled in update(): it is hidden while the cabin descends past this level
+    const floorGroup = new THREE.Group();
+    const roomFloor = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(19.6, 29)), roomFloorMat);
+    roomFloor.rotation.x = -Math.PI / 2;
+    roomFloor.position.set(0, 0, -402.1);
+    floorGroup.add(roomFloor);
+    for (const sx of [-2.6, 2.6]) {
+      const strip = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(0.14, 26)), guideStripMat);
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(sx, 0.012, -402.5);
+      floorGroup.add(strip);
+    }
+    this.root.add(floorGroup);
+    this.shaftRoomFloor = floorGroup;
+
+    const roomSide = this.tracker.geo(new THREE.BoxGeometry(0.6, 6.2, 28.6));
+    const wallL = new THREE.Mesh(roomSide, roomWallMat);
+    wallL.position.set(-9.8, 3.1, -402.3);
+    const wallR = new THREE.Mesh(roomSide, roomWallMat);
+    wallR.position.set(9.8, 3.1, -402.3);
+    const wallBack = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(20.2, 6.2, 0.6)), roomWallMat);
+    wallBack.position.set(0, 3.1, -416.3);
+    const roomCeil = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(19.6, 28.6)), roomCeilMat);
+    roomCeil.rotation.x = Math.PI / 2;
+    roomCeil.position.set(0, 6.2, -402.3);
+    this.root.add(wallL, wallR, wallBack, roomCeil);
+
+    const ceilLampGeo = this.tracker.geo(new THREE.BoxGeometry(3.4, 0.08, 0.34));
+    for (const lz of [-395, -404, -413]) {
+      const lamp = new THREE.Mesh(ceilLampGeo, ceilLampMat);
+      lamp.position.set(0, 6.12, lz);
+      this.root.add(lamp);
+    }
   }
 
   // ==================== CONTROL HOOKS FOR STORY EVENTS ====================
@@ -1651,6 +2084,7 @@ export class CorridorChunks {
     }
     this.elevatorDescending = descending;
     this.elevatorSpeedFactor = speedFactor;
+    this.elevatorCageY = cageYOffset;
   }
 
   public getAtmosphereForZ(playerZ: number): CorridorAtmosphere {
@@ -1806,6 +2240,15 @@ export class CorridorChunks {
     if (this.elevatorCeilingLamp) {
       this.elevatorCeilingLamp.emissiveIntensity = powerFault ? 0.12 : 1.5 + pulse * 0.5;
     }
+    if (this.elevatorTrimMat) {
+      this.elevatorTrimMat.emissiveIntensity = powerFault ? 0.1 : 1.2 + pulse * 0.4;
+      // Trim light turns red during the emergency descent
+      this.elevatorTrimMat.emissive.setHex(this.elevatorDescending ? 0xef4444 : 0xf59e0b);
+      this.elevatorTrimMat.color.setHex(this.elevatorDescending ? 0xef4444 : 0xf59e0b);
+    }
+    if (this.elevatorGrateMat) {
+      this.elevatorGrateMat.emissiveIntensity = powerFault ? 0.06 : 0.45 + pulse * 0.2;
+    }
     if (this.elevatorEmergencyLight) {
       this.elevatorEmergencyLight.intensity = this.elevatorDescending
         ? powerFault
@@ -1836,6 +2279,11 @@ export class CorridorChunks {
         this.elevatorSparkCooldown = Math.max(this.elevatorSparkCooldown, 0.45);
       }
       this.elevatorSparkPoints.visible = this.elevatorSparkDuration > 0;
+    }
+
+    // The display-room floor only exists while the cabin is level with it; hide it during the descent
+    if (this.shaftRoomFloor) {
+      this.shaftRoomFloor.visible = !this.elevatorDescending && this.elevatorCageY > -0.3;
     }
 
     // Elevator shaft upward rib scroll during descent
