@@ -135,6 +135,18 @@ export class CorridorChunks {
   private elevatorSparkCooldown = 0.8;
   private elevatorSparkDuration = 0;
 
+  // Arena below the lift display room (visible through the glass floor / cabin windows)
+  private arenaGroup: THREE.Group | null = null;
+  private arenaLights: THREE.PointLight[] = [];
+  private arenaLightBase: number[] = [];
+  private arenaFlames: Array<{ outer: THREE.Mesh; core: THREE.Mesh; phase: number; base: number }> = [];
+  private arenaFlameOuterMat: THREE.MeshBasicMaterial | null = null;
+  private arenaGlowMat: THREE.MeshBasicMaterial | null = null;
+  private arenaRingMat: THREE.MeshStandardMaterial | null = null;
+  private arenaEmbers: THREE.Points | null = null;
+  private arenaEmberSpeed: Float32Array | null = null;
+  private arenaEmberSeed: Float32Array | null = null;
+
   // Dynamic lights adjusted by Z crossfade
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
@@ -200,7 +212,7 @@ export class CorridorChunks {
   private sharedBloodDecalMat: THREE.MeshBasicMaterial | null = null;
   private sharedBloodDecalGeo: THREE.PlaneGeometry | null = null;
 
-  private addBloodDecal(x: number, z: number, size: number, rot = 0): void {
+  private addBloodDecal(x: number, z: number, size: number, rot = 0, y = 0.022): void {
     if (!this.sharedBloodDecalMat || !this.sharedBloodDecalGeo) {
       const tex = makeCanvasTex(
         this.tracker,
@@ -241,7 +253,7 @@ export class CorridorChunks {
     const m = new THREE.Mesh(this.sharedBloodDecalGeo, this.sharedBloodDecalMat);
     m.rotation.x = -Math.PI / 2;
     m.rotation.z = rot;
-    m.position.set(x, 0.022, z);
+    m.position.set(x, y, z);
     m.scale.set(size, size, 1);
     this.root.add(m);
   }
@@ -1791,28 +1803,59 @@ export class CorridorChunks {
     fossilGroup.add(displayGlass);
     this.root.add(fossilGroup);
 
-    // ---------- Display room enclosure: floor (was missing), side walls, back wall, ceiling ----------
+    // ---------- Display room enclosure: GLASS floor (see-through to the arena below), side walls, back wall, ceiling ----------
+    // Transparent tempered-glass floor: faint tint + dark panel seams, alpha comes from the texture
     const roomFloorTex = makeCanvasTex(
       this.tracker,
       256,
       256,
       (ctx) => {
-        ctx.fillStyle = '#1b262b';
+        ctx.clearRect(0, 0, 256, 256);
+        ctx.fillStyle = 'rgba(70, 125, 140, 0.14)';
         ctx.fillRect(0, 0, 256, 256);
-        for (let i = 0; i < 260; i++) {
-          const v = 30 + ((i * 37) % 22);
-          ctx.fillStyle = `rgba(${v},${v + 8},${v + 12},0.35)`;
-          ctx.fillRect((i * 71) % 256, (i * 131) % 256, 4, 3);
+        // faint diagonal reflection streaks
+        ctx.strokeStyle = 'rgba(190, 235, 245, 0.07)';
+        ctx.lineWidth = 10;
+        for (let i = -256; i < 512; i += 64) {
+          ctx.beginPath();
+          ctx.moveTo(i, 0);
+          ctx.lineTo(i + 256, 256);
+          ctx.stroke();
         }
-        ctx.strokeStyle = '#0c1316';
-        ctx.lineWidth = 4;
-        for (let i = 0; i <= 256; i += 64) {
+        // steel panel seams
+        ctx.strokeStyle = 'rgba(8, 14, 17, 0.95)';
+        ctx.lineWidth = 6;
+        for (let i = 0; i <= 256; i += 128) {
           ctx.beginPath();
           ctx.moveTo(i, 0);
           ctx.lineTo(i, 256);
           ctx.moveTo(0, i);
           ctx.lineTo(256, i);
           ctx.stroke();
+        }
+        // corner bolts
+        ctx.fillStyle = 'rgba(90, 105, 115, 0.95)';
+        for (const [bx, by] of [
+          [10, 10],
+          [118, 10],
+          [138, 10],
+          [246, 10],
+          [10, 118],
+          [118, 118],
+          [138, 118],
+          [246, 118],
+          [10, 138],
+          [118, 138],
+          [138, 138],
+          [246, 138],
+          [10, 246],
+          [118, 246],
+          [138, 246],
+          [246, 246],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(bx, by, 2.6, 0, Math.PI * 2);
+          ctx.fill();
         }
       },
       maxAniso,
@@ -1842,7 +1885,14 @@ export class CorridorChunks {
       1
     );
     const roomFloorMat = this.tracker.mat(
-      new THREE.MeshStandardMaterial({ map: roomFloorTex, roughness: 0.5, metalness: 0.3 })
+      new THREE.MeshStandardMaterial({
+        map: roomFloorTex,
+        transparent: true,
+        roughness: 0.14,
+        metalness: 0.35,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
     );
     const roomWallMat = this.tracker.mat(
       new THREE.MeshStandardMaterial({ map: roomWallTex, roughness: 0.6, metalness: 0.5 })
@@ -1857,7 +1907,7 @@ export class CorridorChunks {
       new THREE.MeshStandardMaterial({ color: 0xcffafe, emissive: 0x67e8f9, emissiveIntensity: 1.6 })
     );
 
-    // Floor group is toggled in update(): it is hidden while the cabin descends past this level
+    // Floor group is ALWAYS visible now (no longer hidden while the cabin descends)
     const floorGroup = new THREE.Group();
     const roomFloor = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(19.6, 29)), roomFloorMat);
     roomFloor.rotation.x = -Math.PI / 2;
@@ -1868,6 +1918,19 @@ export class CorridorChunks {
       strip.rotation.x = -Math.PI / 2;
       strip.position.set(sx, 0.012, -402.5);
       floorGroup.add(strip);
+    }
+    // Steel support frame under the glass (long edge beams + cross beams)
+    const frameLongGeo = this.tracker.geo(new THREE.BoxGeometry(0.42, 0.3, 29));
+    for (const bx of [-9.4, 9.4]) {
+      const beamLong = new THREE.Mesh(frameLongGeo, shaftSteelMat);
+      beamLong.position.set(bx, -0.18, -402.1);
+      floorGroup.add(beamLong);
+    }
+    const frameCrossGeo = this.tracker.geo(new THREE.BoxGeometry(19.6, 0.3, 0.42));
+    for (const bz of [-387.8, -394.5, -401.5, -408.5, -416.1]) {
+      const beamCross = new THREE.Mesh(frameCrossGeo, shaftSteelMat);
+      beamCross.position.set(0, -0.18, bz);
+      floorGroup.add(beamCross);
     }
     this.root.add(floorGroup);
     this.shaftRoomFloor = floorGroup;
@@ -1890,6 +1953,705 @@ export class CorridorChunks {
       lamp.position.set(0, 6.12, lz);
       this.root.add(lamp);
     }
+
+    // The arena that is visible below the glass floor and through the cabin windows while descending
+    this.buildLiftArena(maxAniso, roomWallMat, guideStripMat, shaftSteelMat);
+  }
+
+  // ==================== ARENA BELOW THE LIFT DISPLAY ROOM ====================
+  // Replika ringan dari ArenaChunk asli (Stage 4), dipasang 1:1 di bawah lift.
+  private buildLiftArena(
+    maxAniso: number,
+    _wallMat: THREE.Material,
+    _accentMat: THREE.Material,
+    steelMat: THREE.Material
+  ): void {
+    const ARENA_Y = -8.55; // lantai arena (sama dengan drop freight platform)
+    const Z_OFF = -387.6; // z_arena + Z_OFF = z_corridor  (gate z=+7.2 -> -380.4)
+    const CZ = -22; // pusat arena (koordinat arena)
+    const CAP = 8.0; // tinggi maksimum benda tinggi (di bawah lantai kaca y=0)
+    const TAU = Math.PI * 2;
+    const Q = Math.PI / 4;
+
+    // RNG deterministik (sama seperti ArenaChunk asli)
+    let seed = 0x2f6e2b1;
+    const rng = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const inGate = (x: number, z: number): boolean =>
+      (z > -7 && Math.abs(x) < 8) || (z < -37.5 && Math.abs(x) < 10.5);
+    const pillarPhase = (ang: number): number => (((ang - 0.38) % Q) + Q) % Q;
+    const nearPillar = (ang: number, tol: number): boolean => {
+      const m = pillarPhase(ang);
+      return m < tol || m > Q - tol;
+    };
+    const nearBrazier = (ang: number, tol: number): boolean => Math.abs(pillarPhase(ang) - Q / 2) < tol;
+
+    const group = new THREE.Group(); // koordinat absolut corridor (visibility di-toggle di update())
+    const arena = new THREE.Group(); // koordinat arena asli (y=0 = lantai arena)
+    arena.position.set(0, ARENA_Y, Z_OFF);
+    group.add(arena);
+
+    // ---------- Material ----------
+    const standMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x241e21, roughness: 0.92 }));
+    const standWallMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x1c1719, roughness: 0.94 }));
+    const pylonMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x2a272a, roughness: 0.65, metalness: 0.35 })
+    );
+    const chainMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.85, roughness: 0.35 })
+    );
+    const ironMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.45, metalness: 0.8 })
+    );
+    const boneMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0xcfc6b0, roughness: 0.9 }));
+    const stoneMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x3a3436, roughness: 0.95 }));
+    const swordMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x8b95a1, roughness: 0.35, metalness: 0.85 })
+    );
+    const flameFireMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0xff6b1a, emissive: 0xff4500, emissiveIntensity: 2.2 })
+    );
+    const torchOuterMat = this.tracker.mat(
+      new THREE.MeshBasicMaterial({ color: 0xff5a10, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    const torchCoreMat = this.tracker.mat(
+      new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, depthWrite: false })
+    );
+    this.arenaFlameOuterMat = torchOuterMat;
+
+    // ---------- Lantai tile (tekstur sama dengan arena asli) ----------
+    const floorTex = makeCanvasTex(
+      this.tracker,
+      512,
+      512,
+      (ctx) => {
+        ctx.fillStyle = '#1d1719';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 3200; i++) {
+          const v = 20 + (i % 18);
+          ctx.fillStyle = `rgba(${v + 6},${v},${v + 2},0.45)`;
+          ctx.fillRect((i * 73) % 512, (i * 139) % 512, 3, 3);
+        }
+        ctx.strokeStyle = '#0e0a0c';
+        ctx.lineWidth = 5;
+        for (let i = 0; i <= 512; i += 64) {
+          ctx.beginPath();
+          ctx.moveTo(i, 0);
+          ctx.lineTo(i, 512);
+          ctx.moveTo(0, i);
+          ctx.lineTo(512, i);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(153, 27, 27, 0.22)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(256, 256, 180, 0, TAU);
+        ctx.stroke();
+      },
+      maxAniso,
+      4.6,
+      4.6
+    );
+    const floor = new THREE.Mesh(
+      this.tracker.geo(new THREE.PlaneGeometry(80, 80)),
+      this.tracker.mat(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.78, metalness: 0.22 }))
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, CZ);
+    arena.add(floor);
+
+    // ---------- Combat boundary ring r = 16.2 .. 17.0 ----------
+    const ringMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 1.3 })
+    );
+    this.arenaRingMat = ringMat;
+    const ring = new THREE.Mesh(this.tracker.geo(new THREE.RingGeometry(16.2, 17.0, 40)), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, 0.03, CZ);
+    arena.add(ring);
+
+    // ---------- Decal lantai: scorch, darah, seret, retakan (sama seperti arena asli) ----------
+    const decalTex = makeCanvasTex(
+      this.tracker,
+      1024,
+      1024,
+      (dctx) => {
+        dctx.clearRect(0, 0, 1024, 1024);
+        const inDisc = (): { x: number; y: number } => {
+          const a = rng() * TAU;
+          const r = Math.sqrt(rng()) * 490;
+          return { x: 512 + Math.cos(a) * r, y: 512 + Math.sin(a) * r };
+        };
+        for (let i = 0; i < 16; i++) {
+          const p = inDisc();
+          const rad = 30 + rng() * 70;
+          const gr = dctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, rad);
+          gr.addColorStop(0, 'rgba(0,0,0,0.6)');
+          gr.addColorStop(1, 'rgba(0,0,0,0)');
+          dctx.fillStyle = gr;
+          dctx.beginPath();
+          dctx.arc(p.x, p.y, rad, 0, TAU);
+          dctx.fill();
+        }
+        for (let i = 0; i < 26; i++) {
+          const p = inDisc();
+          const rad = 18 + rng() * 55;
+          const gr = dctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, rad);
+          gr.addColorStop(0, 'rgba(125,14,14,0.78)');
+          gr.addColorStop(0.7, 'rgba(90,8,8,0.5)');
+          gr.addColorStop(1, 'rgba(70,5,5,0)');
+          dctx.fillStyle = gr;
+          dctx.beginPath();
+          dctx.arc(p.x, p.y, rad, 0, TAU);
+          dctx.fill();
+        }
+        for (let i = 0; i < 70; i++) {
+          const p = inDisc();
+          dctx.fillStyle = `rgba(105,10,10,${0.4 + rng() * 0.4})`;
+          dctx.beginPath();
+          dctx.arc(p.x, p.y, 2 + rng() * 7, 0, TAU);
+          dctx.fill();
+        }
+        dctx.lineCap = 'round';
+        for (let i = 0; i < 9; i++) {
+          const a = inDisc();
+          const b = inDisc();
+          dctx.strokeStyle = 'rgba(95,10,10,0.55)';
+          dctx.lineWidth = 9 + rng() * 10;
+          dctx.beginPath();
+          dctx.moveTo(a.x, a.y);
+          dctx.quadraticCurveTo(
+            (a.x + b.x) / 2 + (rng() - 0.5) * 120,
+            (a.y + b.y) / 2 + (rng() - 0.5) * 120,
+            b.x,
+            b.y
+          );
+          dctx.stroke();
+        }
+        const crack = (x: number, y: number, a: number, len: number, w: number, depth: number): void => {
+          dctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          dctx.lineWidth = w;
+          dctx.beginPath();
+          dctx.moveTo(x, y);
+          let cx = x;
+          let cy = y;
+          let ca = a;
+          const steps = Math.floor(len / 22);
+          for (let s = 0; s < steps; s++) {
+            ca += (rng() - 0.5) * 0.9;
+            cx += Math.cos(ca) * 22;
+            cy += Math.sin(ca) * 22;
+            dctx.lineTo(cx, cy);
+            if (depth > 0 && rng() < 0.16) {
+              crack(cx, cy, ca + (rng() < 0.5 ? -1 : 1) * (0.6 + rng() * 0.5), len * 0.45, w * 0.6, depth - 1);
+            }
+          }
+          dctx.stroke();
+        };
+        for (let i = 0; i < 14; i++) {
+          const p = inDisc();
+          crack(p.x, p.y, rng() * TAU, 140 + rng() * 220, 2.5 + rng() * 2.5, 2);
+        }
+      },
+      maxAniso
+    );
+    const decal = new THREE.Mesh(
+      this.tracker.geo(new THREE.CircleGeometry(21, 48)),
+      this.tracker.mat(
+        new THREE.MeshBasicMaterial({
+          map: decalTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        })
+      )
+    );
+    decal.rotation.x = -Math.PI / 2;
+    decal.position.set(0, 0.022, CZ);
+    arena.add(decal);
+
+    // ---------- Colosseum stands (r 21.4 .. 32, celah gate selatan & utara) ----------
+    const segCount = 28;
+    for (let s = 0; s < segCount; s++) {
+      const ang = (s / segCount) * TAU;
+      const cx = Math.cos(ang);
+      const cz = Math.sin(ang);
+      const testZ = CZ + cz * 22;
+      const testX = cx * 22;
+      if (testZ > -2 && Math.abs(testX) < 5.5) continue; // celah elevator selatan
+      if (testZ < -39 && Math.abs(testX) < 6.8) continue; // celah exit gate utara
+      for (let t = 0; t < 7; t++) {
+        const r = 21.4 + t * 1.78;
+        const blockX = cx * r;
+        const blockZ = CZ + cz * r;
+        if (blockZ < -39.2 && Math.abs(blockX) < 16.5) continue;
+        const h = Math.min(2.6 + t * 1.24, CAP);
+        const block = new THREE.Mesh(
+          this.tracker.geo(new THREE.BoxGeometry(5.6, h, 2.0)),
+          t % 2 === 0 ? standMat : standWallMat
+        );
+        block.position.set(blockX, h * 0.5, blockZ);
+        block.rotation.y = -ang + Math.PI / 2;
+        arena.add(block);
+      }
+    }
+
+    // ---------- Penonton (instanced, siluet zombie di atas tiap tier) ----------
+    const crowdMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x3a2a2c, roughness: 0.9 }));
+    const crowdGeo = this.tracker.geo(new THREE.BoxGeometry(0.46, 1.25, 0.34));
+    const crowdMax = 260;
+    const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, crowdMax);
+    const dummy = new THREE.Object3D();
+    let crowdN = 0;
+    for (let tries = 0; tries < 900 && crowdN < crowdMax; tries++) {
+      const ang = rng() * TAU;
+      const t = Math.floor(rng() * 7);
+      const r = 21.4 + t * 1.78 + (rng() - 0.5) * 0.5;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      const tz = CZ + Math.sin(ang) * 22;
+      const tx = Math.cos(ang) * 22;
+      if ((tz > -2 && Math.abs(tx) < 6.2) || (tz < -39 && Math.abs(tx) < 7.5)) continue;
+      if (z < -39.2 && Math.abs(x) < 16.5) continue;
+      const h = Math.min(2.6 + t * 1.24, CAP);
+      if (h + 1.3 > CAP + 0.4) continue; // jangan tembus lantai kaca
+      dummy.position.set(x, h + 0.62, z);
+      dummy.rotation.set((rng() - 0.5) * 0.2, -ang + Math.PI / 2 + Math.PI + (rng() - 0.5) * 0.6, 0);
+      dummy.scale.set(0.9 + rng() * 0.3, 0.85 + rng() * 0.3, 1);
+      dummy.updateMatrix();
+      crowd.setMatrixAt(crowdN++, dummy.matrix);
+    }
+    crowd.count = crowdN;
+    crowd.instanceMatrix.needsUpdate = true;
+    arena.add(crowd);
+
+    // ---------- 8 pilar batu + brazier + rantai (r = 19.6) ----------
+    const pillarH = CAP - 0.4;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * TAU + 0.38;
+      const px = Math.cos(ang) * 19.6;
+      const pz = CZ + Math.sin(ang) * 19.6;
+      const pg = new THREE.Group();
+      pg.position.set(px, 0, pz);
+      const col = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(2.1, pillarH, 2.1)), pylonMat);
+      col.position.y = pillarH / 2;
+      const bowl = new THREE.Mesh(this.tracker.geo(new THREE.CylinderGeometry(0.85, 0.5, 0.7, 8)), pylonMat);
+      bowl.position.set(0, 3.2, 0);
+      const fire = new THREE.Mesh(this.tracker.geo(new THREE.DodecahedronGeometry(0.58, 0)), flameFireMat);
+      fire.position.set(0, 3.75, 0);
+      const chain = new THREE.Mesh(this.tracker.geo(new THREE.CylinderGeometry(0.07, 0.07, 4.6, 6)), chainMat);
+      chain.position.set(-Math.cos(ang) * 1.1, 4.6, -Math.sin(ang) * 1.1);
+      chain.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.25;
+      pg.add(col, bowl, fire, chain);
+      arena.add(pg);
+    }
+
+    // ---------- Api: brazier besar (8), torch berdiri (30), torch jatuh (6) ----------
+    const glowTex = makeCanvasTex(
+      this.tracker,
+      128,
+      128,
+      (gctx) => {
+        const gg = gctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+        gg.addColorStop(0, 'rgba(255,150,50,0.95)');
+        gg.addColorStop(0.45, 'rgba(255,100,20,0.4)');
+        gg.addColorStop(1, 'rgba(255,60,0,0)');
+        gctx.fillStyle = gg;
+        gctx.fillRect(0, 0, 128, 128);
+      },
+      1
+    );
+    const glowMat = this.tracker.mat(
+      new THREE.MeshBasicMaterial({
+        map: glowTex,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.arenaGlowMat = glowMat;
+    const glowGeo = this.tracker.geo(new THREE.PlaneGeometry(1, 1));
+    const poleGeo = this.tracker.geo(new THREE.CylinderGeometry(0.08, 0.11, 3.1, 6));
+    const bowlGeo = this.tracker.geo(new THREE.CylinderGeometry(0.4, 0.2, 0.46, 8));
+    const legGeo = this.tracker.geo(new THREE.CylinderGeometry(0.05, 0.07, 1.6, 5));
+    const bigBowlGeo = this.tracker.geo(new THREE.CylinderGeometry(0.95, 0.55, 0.6, 10));
+    const flameOuterGeo = this.tracker.geo(new THREE.ConeGeometry(0.32, 1.25, 7).translate(0, 0.62, 0));
+    const flameCoreGeo = this.tracker.geo(new THREE.ConeGeometry(0.17, 0.8, 6).translate(0, 0.4, 0));
+
+    const fireLightPos: Array<{ x: number; y: number; z: number; big: boolean }> = [];
+    const addFire = (x: number, z: number, big: boolean, tiltX: number, tiltZ: number, yaw = 0): void => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      let flameY: number;
+      if (big) {
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * TAU + 0.5;
+          const leg = new THREE.Mesh(legGeo, ironMat);
+          leg.position.set(Math.cos(a) * 0.42, 0.75, Math.sin(a) * 0.42);
+          leg.rotation.set(-Math.sin(a) * 0.28, 0, Math.cos(a) * 0.28);
+          g.add(leg);
+        }
+        const bowl = new THREE.Mesh(bigBowlGeo, ironMat);
+        bowl.position.y = 1.6;
+        g.add(bowl);
+        flameY = 1.85;
+      } else {
+        const pole = new THREE.Mesh(poleGeo, ironMat);
+        pole.position.y = 1.55;
+        const bowl = new THREE.Mesh(bowlGeo, ironMat);
+        bowl.position.y = 3.2;
+        g.add(pole, bowl);
+        flameY = 3.4;
+      }
+      const base = big ? 2.1 : 1;
+      const outer = new THREE.Mesh(flameOuterGeo, torchOuterMat);
+      outer.position.y = flameY;
+      outer.scale.setScalar(base);
+      const core = new THREE.Mesh(flameCoreGeo, torchCoreMat);
+      core.position.y = flameY;
+      core.scale.setScalar(base);
+      g.add(outer, core);
+      g.rotation.set(tiltX, yaw, tiltZ);
+      arena.add(g);
+      this.arenaFlames.push({ outer, core, phase: rng() * TAU, base });
+
+      const glow = new THREE.Mesh(glowGeo, glowMat);
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.set(x, 0.05, z);
+      glow.scale.setScalar(big ? 8 : 5.2);
+      arena.add(glow);
+      if (big) fireLightPos.push({ x, y: flameY + 0.6, z, big });
+    };
+
+    for (let k = 0; k < 8; k++) {
+      const ang = 0.38 + k * Q + Q / 2;
+      const x = Math.cos(ang) * 17.9;
+      const z = CZ + Math.sin(ang) * 17.9;
+      if (inGate(x, z)) continue;
+      addFire(x, z, true, 0, 0);
+    }
+    for (let i = 0; i < 30; i++) {
+      const ang = (i / 30) * TAU + 0.07;
+      const x = Math.cos(ang) * 18.5;
+      const z = CZ + Math.sin(ang) * 18.5;
+      if (inGate(x, z) || nearPillar(ang, 0.1) || nearBrazier(ang, 0.12)) continue;
+      const crooked = rng() < 0.28;
+      addFire(x, z, false, crooked ? (rng() - 0.5) * 0.6 : 0, crooked ? (rng() - 0.5) * 0.6 : 0);
+    }
+    for (let i = 0; i < 6; i++) {
+      const ang = rng() * TAU;
+      const r = 7 + rng() * 8;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      if (inGate(x, z)) continue;
+      addFire(x, z, false, 0, (rng() < 0.5 ? -1 : 1) * (1.38 + rng() * 0.12), rng() * TAU);
+    }
+
+    // ---------- Banner compang-camping & sangkar tengkorak (digantung di bawah lantai kaca) ----------
+    const bannerTex = makeCanvasTex(
+      this.tracker,
+      128,
+      256,
+      (bctx) => {
+        bctx.fillStyle = '#4a0d12';
+        bctx.fillRect(0, 0, 128, 256);
+        bctx.strokeStyle = '#b8892f';
+        bctx.lineWidth = 6;
+        bctx.strokeRect(7, 7, 114, 242);
+        bctx.lineWidth = 7;
+        bctx.beginPath();
+        bctx.arc(64, 100, 30, 0, TAU);
+        bctx.moveTo(40, 76);
+        bctx.lineTo(88, 124);
+        bctx.moveTo(88, 76);
+        bctx.lineTo(40, 124);
+        bctx.stroke();
+        bctx.fillStyle = 'rgba(20,0,0,0.35)';
+        for (let i = 0; i < 40; i++) bctx.fillRect(rng() * 128, rng() * 256, 3 + rng() * 14, 2 + rng() * 6);
+        bctx.globalCompositeOperation = 'destination-out';
+        for (let i = 0; i < 5; i++) {
+          bctx.beginPath();
+          bctx.moveTo(i * 26, 256);
+          bctx.lineTo(i * 26 + 13, 256 - (22 + rng() * 40));
+          bctx.lineTo(i * 26 + 26, 256);
+          bctx.fill();
+        }
+        for (let i = 0; i < 4; i++) {
+          bctx.beginPath();
+          bctx.arc(rng() * 128, 140 + rng() * 90, 5 + rng() * 9, 0, TAU);
+          bctx.fill();
+        }
+        bctx.globalCompositeOperation = 'source-over';
+      },
+      maxAniso
+    );
+    const bannerMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({
+        map: bannerTex,
+        roughness: 0.92,
+        side: THREE.DoubleSide,
+        alphaTest: 0.4,
+        emissive: 0x2a0508,
+        emissiveIntensity: 0.6,
+      })
+    );
+    const bannerGeo = this.tracker.geo(new THREE.PlaneGeometry(2.3, 3.6).translate(0, -1.8, 0));
+    const beamGeo = this.tracker.geo(new THREE.BoxGeometry(2.7, 0.16, 0.16));
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * TAU + 0.17;
+      const cx = Math.cos(ang);
+      const cz = Math.sin(ang);
+      const x = cx * 20.1;
+      const z = CZ + cz * 20.1;
+      if (inGate(x, z) || nearPillar(ang, 0.085)) continue;
+      const yaw = Math.atan2(-cx, -cz);
+      const top = CAP - 0.5 - rng() * 0.8;
+      const banner = new THREE.Mesh(bannerGeo, bannerMat);
+      banner.position.set(x, top, z);
+      banner.rotation.y = yaw;
+      const beam = new THREE.Mesh(beamGeo, ironMat);
+      beam.position.set(x, top + 0.05, z);
+      beam.rotation.y = yaw;
+      arena.add(banner, beam);
+    }
+    const cageGeo = this.tracker.geo(new THREE.CylinderGeometry(0.5, 0.42, 1.3, 8, 3, true));
+    const cageMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x1f2227, metalness: 0.8, roughness: 0.4, wireframe: true })
+    );
+    const hangChainGeo = this.tracker.geo(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 5));
+    const skullGeo = this.tracker.geo(new THREE.SphereGeometry(0.2, 8, 6));
+    for (let k = 0; k < 7; k++) {
+      const ang = (k / 7) * TAU + 0.5;
+      const x = Math.cos(ang) * 17.6;
+      const z = CZ + Math.sin(ang) * 17.6;
+      if (inGate(x, z)) continue;
+      const g = new THREE.Group();
+      g.position.set(x, CAP - 0.3, z);
+      const chain = new THREE.Mesh(hangChainGeo, ironMat);
+      chain.position.y = -0.9;
+      const cage = new THREE.Mesh(cageGeo, cageMat);
+      cage.position.y = -2.45;
+      const skull = new THREE.Mesh(skullGeo, boneMat);
+      skull.position.y = -2.45;
+      skull.scale.set(1.1, 1.2, 1.2);
+      g.add(chain, cage, skull);
+      arena.add(g);
+    }
+
+    // ---------- Debris instanced: batu, tengkorak, tulang, pasak, pedang ----------
+    const mkInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      count: number,
+      fn: (i: number, d: THREE.Object3D) => void
+    ): void => {
+      const im = new THREE.InstancedMesh(geo, mat, count);
+      for (let i = 0; i < count; i++) {
+        dummy.position.set(0, 0, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        fn(i, dummy);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      arena.add(im);
+    };
+    const hide = (d: THREE.Object3D): void => {
+      d.scale.setScalar(0.0001);
+    };
+    const rockGeo = this.tracker.geo(new THREE.DodecahedronGeometry(0.5, 0));
+    mkInst(rockGeo, stoneMat, 120, (i, d) => {
+      const ringRock = i < 90;
+      const ang = rng() * TAU;
+      const r = ringRock ? 17.4 + rng() * 2.8 : 4 + rng() * 12;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      const s = ringRock ? 0.3 + rng() * 0.9 : 0.14 + rng() * 0.26;
+      d.position.set(x, s * 0.35, z);
+      d.rotation.set(rng() * TAU, rng() * TAU, rng() * TAU);
+      d.scale.set(s, s * (0.6 + rng() * 0.5), s);
+      if (inGate(x, z)) hide(d);
+    });
+    const pileCenters: Array<{ x: number; z: number }> = [];
+    for (let c = 0; c < 9; c++) {
+      let ang = rng() * TAU;
+      let tries = 0;
+      while (tries < 12 && (inGate(Math.cos(ang) * 18.6, CZ + Math.sin(ang) * 18.6) || nearBrazier(ang, 0.1))) {
+        ang = rng() * TAU;
+        tries++;
+      }
+      pileCenters.push({ x: Math.cos(ang) * 18.8, z: CZ + Math.sin(ang) * 18.8 });
+    }
+    mkInst(skullGeo, boneMat, 81, (i, d) => {
+      const c = pileCenters[Math.floor(i / 9)];
+      const local = i % 9;
+      const layer = local < 5 ? 0 : local < 8 ? 1 : 2;
+      const x = c.x + (rng() - 0.5) * 1.5;
+      const z = c.z + (rng() - 0.5) * 1.5;
+      d.position.set(x, 0.18 + layer * 0.26, z);
+      d.rotation.set(rng() * 0.8, rng() * TAU, rng() * 0.8);
+      d.scale.set(1, 1.05, 1.12);
+      if (inGate(x, z)) hide(d);
+    });
+    const boneGeo = this.tracker.geo(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 5));
+    mkInst(boneGeo, boneMat, 110, (_i, d) => {
+      const ang = rng() * TAU;
+      const r = 5 + rng() * 15.5;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      d.position.set(x, 0.06, z);
+      d.rotation.set(Math.PI / 2 + (rng() - 0.5) * 0.3, rng() * TAU, (rng() - 0.5) * 0.3);
+      d.scale.set(1, 0.5 + rng() * 0.9, 1);
+      if (inGate(x, z)) hide(d);
+    });
+    const spikeGeo = this.tracker.geo(new THREE.ConeGeometry(0.16, 2.2, 5));
+    mkInst(spikeGeo, ironMat, 56, (i, d) => {
+      const ang = (i / 56) * TAU + rng() * 0.05;
+      const r = 17.55 + rng() * 0.3;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      d.position.set(x, 1.0, z);
+      d.rotation.set((rng() - 0.5) * 0.7, rng() * TAU, (rng() - 0.5) * 0.7);
+      d.scale.set(1, 0.7 + rng() * 0.7, 1);
+      if (inGate(x, z) || nearBrazier(ang, 0.1)) hide(d);
+    });
+    const swordGeo = this.tracker.geo(new THREE.BoxGeometry(0.1, 1.6, 0.03));
+    mkInst(swordGeo, swordMat, 30, (_i, d) => {
+      const ang = rng() * TAU;
+      const r = 6 + rng() * 11.5;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      d.position.set(x, 0.62, z);
+      d.rotation.set((rng() - 0.5) * 0.9, rng() * TAU, (rng() - 0.5) * 0.9);
+      if (inGate(x, z)) hide(d);
+    });
+    const columnGeo = this.tracker.geo(new THREE.CylinderGeometry(0.7, 0.82, 5, 8));
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * TAU + 0.62;
+      const x = Math.cos(ang) * 18.9;
+      const z = CZ + Math.sin(ang) * 18.9;
+      if (inGate(x, z) || nearPillar(ang, 0.12)) continue;
+      const col = new THREE.Mesh(columnGeo, stoneMat);
+      col.position.set(x, 0.78, z);
+      col.rotation.set(0, ang + (rng() - 0.5) * 1.2, Math.PI / 2);
+      arena.add(col);
+    }
+
+    // ---------- Giant Exit Gate (z = -41) + tembok benteng samping (tinggi dipadatkan 0.82x) ----------
+    const gateFrameMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x262930, metalness: 0.75, roughness: 0.4 })
+    );
+    const doorMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x1e2024, metalness: 0.7, roughness: 0.45 })
+    );
+    const boltMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.85, roughness: 0.3 })
+    );
+    const lockMat = this.tracker.mat(
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xdc2626, emissiveIntensity: 1.8 })
+    );
+    const outerWallMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x2d282b, roughness: 0.9 }));
+    const exitGate = new THREE.Group();
+    exitGate.scale.y = 0.82;
+    const archL = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(2.4, 9.5, 2.4)), pylonMat);
+    archL.position.set(-5.2, 4.75, -41.0);
+    const archR = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(2.4, 9.5, 2.4)), pylonMat);
+    archR.position.set(5.2, 4.75, -41.0);
+    const lintel = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(12.8, 2.2, 2.6)), pylonMat);
+    lintel.position.set(0, 9.2, -41.0);
+    exitGate.add(archL, archR, lintel);
+    for (const sign of [-1, 1]) {
+      const panel = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(4.0, 8.0, 0.55)), doorMat);
+      panel.position.set(sign * 2.0, 4.0, -41.0);
+      const brace = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.8, 0.42, 0.72)), gateFrameMat);
+      brace.position.set(sign * 2.0, 2.8, -41.0);
+      const topBrace = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.8, 0.36, 0.68)), gateFrameMat);
+      topBrace.position.set(sign * 2.0, 6.2, -41.0);
+      const bolt = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.4, 0.34, 0.28)), boltMat);
+      bolt.position.set(sign * 1.7, 3.25, -40.58);
+      exitGate.add(panel, brace, topBrace, bolt);
+    }
+    const lockCore = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.46, 0.56, 0.34)), lockMat);
+    lockCore.position.set(0, 3.25, -40.5);
+    exitGate.add(lockCore);
+    for (const sign of [-1, 1]) {
+      const wall = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(22, 12.5, 3.2)), outerWallMat);
+      wall.position.set(sign * 16.5, 6.25, -41.4);
+      exitGate.add(wall);
+    }
+    arena.add(exitGate);
+
+    // ---------- Embers naik ----------
+    const emberCount = 160;
+    const ePos = new Float32Array(emberCount * 3);
+    const eSpeed = new Float32Array(emberCount);
+    const eSeed = new Float32Array(emberCount);
+    for (let i = 0; i < emberCount; i++) {
+      const a = rng() * TAU;
+      const r = Math.sqrt(rng()) * 26;
+      ePos[i * 3] = Math.cos(a) * r;
+      ePos[i * 3 + 1] = rng() * CAP;
+      ePos[i * 3 + 2] = CZ + Math.sin(a) * r;
+      eSpeed[i] = 0.6 + rng() * 1.8;
+      eSeed[i] = rng() * TAU;
+    }
+    const eGeo = this.tracker.geo(new THREE.BufferGeometry());
+    eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
+    const embers = new THREE.Points(
+      eGeo,
+      this.tracker.mat(
+        new THREE.PointsMaterial({
+          color: 0xffa040,
+          size: 0.17,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
+    embers.frustumCulled = false;
+    arena.add(embers);
+    this.arenaEmbers = embers;
+    this.arenaEmberSpeed = eSpeed;
+    this.arenaEmberSeed = eSeed;
+
+    // ---------- Ceiling filler di sekitar shaft lift (koordinat absolut corridor, tidak diubah) ----------
+    const ceilSlabL = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(6.1, 0.2, 7.4)), steelMat);
+    ceilSlabL.position.set(-6.75, -0.1, -383.9);
+    const ceilSliverA = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.45, 0.2, 7.4)), steelMat);
+    ceilSliverA.position.set(3.925, -0.1, -383.9);
+    const ceilSliverB = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.45, 0.2, 7.4)), steelMat);
+    ceilSliverB.position.set(9.575, -0.1, -383.9);
+    group.add(ceilSlabL, ceilSliverA, ceilSliverB);
+
+    // ---------- Lampu arena (hanya 4 point light; dibatasi biar ringan) ----------
+    const centerLight = new THREE.PointLight(0xff4d4d, 26, 46, 1.4);
+    centerLight.position.set(0, ARENA_Y + 7.2, CZ + Z_OFF);
+    group.add(centerLight);
+    this.arenaLights.push(centerLight);
+    this.arenaLightBase.push(26);
+    let fl = 0;
+    for (const p of fireLightPos) {
+      if (fl >= 3) break;
+      fl++;
+      const light = new THREE.PointLight(0xff7a1f, 20, 30, 1.6);
+      light.position.set(p.x, ARENA_Y + p.y, p.z + Z_OFF);
+      group.add(light);
+      this.arenaLights.push(light);
+      this.arenaLightBase.push(20);
+    }
+
+    group.visible = false;
+    this.root.add(group);
+    this.arenaGroup = group;
   }
 
   // ==================== CONTROL HOOKS FOR STORY EVENTS ====================
@@ -2281,9 +3043,54 @@ export class CorridorChunks {
       this.elevatorSparkPoints.visible = this.elevatorSparkDuration > 0;
     }
 
-    // The display-room floor only exists while the cabin is level with it; hide it during the descent
+    // The glass display-room floor now stays visible permanently (it used to vanish during the descent)
     if (this.shaftRoomFloor) {
-      this.shaftRoomFloor.visible = !this.elevatorDescending && this.elevatorCageY > -0.3;
+      this.shaftRoomFloor.visible = true;
+    }
+
+    // Arena below the display room: seen through the glass floor and the cabin windows.
+    // Lights get brighter the deeper the cabin descends into it.
+    const depthP = Math.max(0, Math.min(1, -this.elevatorCageY / 8.5));
+    if (this.arenaGroup) {
+      this.arenaGroup.visible = playerZ < -330;
+    }
+    const arenaNear = playerZ < -345;
+    for (let i = 0; i < this.arenaLights.length; i++) {
+      const l = this.arenaLights[i];
+      l.visible = arenaNear;
+      if (arenaNear) {
+        const flick = i === 0 ? 1 : 0.78 + 0.22 * Math.sin(elapsedSec * (9 + i * 2.1));
+        l.intensity = (this.arenaLightBase[i] ?? 16) * flick * (0.4 + 0.6 * depthP);
+      }
+    }
+    if (arenaNear) {
+      // Api torch/brazier berkedip, ring pulse, embers naik (sama gaya dengan ArenaChunk asli)
+      for (const t of this.arenaFlames) {
+        const f =
+          0.82 +
+          0.2 * Math.sin(elapsedSec * (9 + t.phase) + t.phase * 5) +
+          0.1 * Math.sin(elapsedSec * 23 + t.phase * 11);
+        const sy = f * t.base;
+        const sxz = (1.05 - (f - 0.82) * 0.5) * t.base;
+        t.outer.scale.set(sxz, sy, sxz);
+        t.core.scale.set(sxz * 0.9, sy * 0.92, sxz * 0.9);
+      }
+      if (this.arenaGlowMat) this.arenaGlowMat.opacity = 0.42 + 0.1 * Math.sin(elapsedSec * 7.3);
+      if (this.arenaRingMat) {
+        this.arenaRingMat.emissiveIntensity = 1.1 + 0.45 * (0.5 + 0.5 * Math.sin(elapsedSec * 3.2));
+      }
+      if (this.arenaEmbers && this.arenaEmberSpeed && this.arenaEmberSeed) {
+        const attr = this.arenaEmbers.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        for (let i = 0; i < this.arenaEmberSpeed.length; i++) {
+          let y = arr[i * 3 + 1] + this.arenaEmberSpeed[i] * dtSec;
+          if (y > 8) y = 0.3;
+          arr[i * 3 + 1] = y;
+          arr[i * 3] += Math.sin(elapsedSec * 0.8 + this.arenaEmberSeed[i]) * 0.35 * dtSec;
+          arr[i * 3 + 2] += Math.cos(elapsedSec * 0.7 + this.arenaEmberSeed[i]) * 0.3 * dtSec;
+        }
+        attr.needsUpdate = true;
+      }
     }
 
     // Elevator shaft upward rib scroll during descent
