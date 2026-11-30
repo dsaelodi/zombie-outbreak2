@@ -67,22 +67,24 @@ export class Weapon {
     this.supportArmGroup.visible = false;
     this.weaponPivot.add(this.supportArmGroup);
 
-    // Gunfire muzzle flash
+    // High-definition multi-wing additive gunfire muzzle flash
     const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xffd27d,
+      color: 0xfff3b0,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const wingMat = new THREE.MeshBasicMaterial({
-      color: 0xffae42,
+      color: 0xff9e2c,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const coneGeo = new THREE.ConeGeometry(0.05, 0.22, 6);
-    const wingGeo = new THREE.PlaneGeometry(0.18, 0.18);
+    const coneGeo = new THREE.ConeGeometry(0.055, 0.25, 8);
+    const wingGeo = new THREE.PlaneGeometry(0.21, 0.21);
     this.disposableMaterials.push(flashMat, wingMat);
     this.disposableGeometries.push(coneGeo, wingGeo);
 
@@ -90,26 +92,30 @@ export class Weapon {
     cone1.rotation.x = -Math.PI / 2;
     const wing1 = new THREE.Mesh(wingGeo, wingMat);
     wing1.rotation.z = Math.PI / 4;
-    this.muzzleFlashGroup.add(cone1, wing1);
+    const wing2 = new THREE.Mesh(wingGeo, wingMat);
+    wing2.rotation.y = Math.PI / 2;
+    this.muzzleFlashGroup.add(cone1, wing1, wing2);
     this.muzzleFlashGroup.position.set(0, 0.052, -0.52);
     this.muzzleFlashGroup.visible = false;
     this.weaponPivot.add(this.muzzleFlashGroup);
 
-    // Flamethrower continuous nozzle jet cone
-    const jetOuterGeo = new THREE.ConeGeometry(0.11, 0.72, 10, 1, true);
-    const jetInnerGeo = new THREE.ConeGeometry(0.055, 0.45, 8, 1, true);
+    // Flamethrower continuous nozzle jet cone with additive glow
+    const jetOuterGeo = new THREE.ConeGeometry(0.115, 0.76, 12, 1, true);
+    const jetInnerGeo = new THREE.ConeGeometry(0.058, 0.48, 10, 1, true);
     const jetOuterMat = new THREE.MeshBasicMaterial({
       color: 0xff5a1f,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.72,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const jetInnerMat = new THREE.MeshBasicMaterial({
       color: 0xffe066,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.disposableGeometries.push(jetOuterGeo, jetInnerGeo);
@@ -117,16 +123,16 @@ export class Weapon {
 
     const jetOuter = new THREE.Mesh(jetOuterGeo, jetOuterMat);
     jetOuter.rotation.x = Math.PI / 2;
-    jetOuter.position.z = -0.36;
+    jetOuter.position.z = -0.38;
     const jetInner = new THREE.Mesh(jetInnerGeo, jetInnerMat);
     jetInner.rotation.x = Math.PI / 2;
-    jetInner.position.z = -0.22;
+    jetInner.position.z = -0.24;
     this.flameConeGroup.add(jetOuter, jetInner);
     this.flameConeGroup.position.set(0, 0.048, -0.55);
     this.flameConeGroup.visible = false;
     this.weaponPivot.add(this.flameConeGroup);
 
-    this.muzzleLight = new THREE.PointLight(0xffb347, 0, 8, 2);
+    this.muzzleLight = new THREE.PointLight(0xffb347, 0, 9, 1.8);
     this.muzzleLight.position.set(0, 0.06, -0.54);
     this.weaponPivot.add(this.muzzleLight);
 
@@ -155,113 +161,186 @@ export class Weapon {
   }
 
   private buildSupportHand(): void {
-    const sleeveMat = this.makeMat({ color: 0x262b26, roughness: 0.88, metalness: 0.08 });
-    const gloveMat = this.makeMat({ color: 0x17191c, roughness: 0.72, metalness: 0.14 });
+    const sleeveMat = this.makeMat({ color: 0x262d26, roughness: 0.85, metalness: 0.08 });
+    const armorPadMat = this.makeMat({ color: 0x1a1e23, roughness: 0.45, metalness: 0.55 });
+    const gloveMat = this.makeMat({ color: 0x16181c, roughness: 0.68, metalness: 0.16 });
+    const skinWristMat = this.makeMat({ color: 0xc49a7c, roughness: 0.75 });
+
+    // Forearm tactical sleeve + wrist cuff + armored knuckle glove
     this.addPart(
       this.supportArmGroup,
-      new THREE.BoxGeometry(0.072, 0.072, 0.24),
+      new THREE.BoxGeometry(0.074, 0.074, 0.25),
       sleeveMat,
-      [-0.08, -0.05, 0.12],
+      [-0.085, -0.052, 0.125],
       [0.2, -0.45, 0]
     );
     this.addPart(
       this.supportArmGroup,
-      new THREE.BoxGeometry(0.065, 0.056, 0.095),
+      new THREE.BoxGeometry(0.078, 0.025, 0.15),
+      armorPadMat,
+      [-0.085, -0.015, 0.12],
+      [0.2, -0.45, 0]
+    );
+    this.addPart(
+      this.supportArmGroup,
+      new THREE.BoxGeometry(0.058, 0.052, 0.03),
+      skinWristMat,
+      [-0.032, -0.018, 0.035],
+      [0.1, -0.25, 0]
+    );
+    this.addPart(
+      this.supportArmGroup,
+      new THREE.BoxGeometry(0.068, 0.058, 0.092),
       gloveMat,
       [0, 0, 0]
+    );
+    this.addPart(
+      this.supportArmGroup,
+      new THREE.BoxGeometry(0.064, 0.018, 0.045),
+      armorPadMat,
+      [0, 0.032, -0.01]
     );
   }
 
   private buildProceduralAR(group: THREE.Group): void {
-    const darkSteel = this.makeMat({ color: 0x20252b, roughness: 0.38, metalness: 0.85 });
-    const tanPolymer = this.makeMat({ color: 0x5c513e, roughness: 0.8, metalness: 0.12 });
-    const alloy = this.makeMat({ color: 0x454c54, roughness: 0.3, metalness: 0.88 });
+    const darkSteel = this.makeMat({ color: 0x1e2329, roughness: 0.34, metalness: 0.88 });
+    const tanPolymer = this.makeMat({ color: 0x665944, roughness: 0.76, metalness: 0.14 });
+    const alloy = this.makeMat({ color: 0x485058, roughness: 0.26, metalness: 0.9 });
+    const brassPort = this.makeMat({ color: 0x9ca3af, roughness: 0.22, metalness: 0.92 });
     const opticGlow = this.makeMat({
       color: 0x22c55e,
       emissive: 0x22c55e,
-      emissiveIntensity: 1.7,
-      roughness: 0.2,
+      emissiveIntensity: 2.1,
+      roughness: 0.15,
     });
 
+    // Upper & lower receiver + shell deflector + ejection port cover
     this.addPart(group, new THREE.BoxGeometry(0.064, 0.068, 0.42), darkSteel, [0, 0.05, -0.08]);
-    this.addPart(group, new THREE.BoxGeometry(0.046, 0.015, 0.38), alloy, [0, 0.09, -0.08]);
-    this.addPart(group, new THREE.BoxGeometry(0.058, 0.058, 0.26), tanPolymer, [0, 0.048, -0.32]);
+    this.addPart(group, new THREE.BoxGeometry(0.008, 0.022, 0.075), brassPort, [0.033, 0.056, -0.07]);
+    this.addPart(group, new THREE.BoxGeometry(0.048, 0.014, 0.39), alloy, [0, 0.09, -0.08]);
 
+    // Picatinny rail teeth
+    for (let i = 0; i < 8; i++) {
+      this.addPart(
+        group,
+        new THREE.BoxGeometry(0.05, 0.006, 0.018),
+        darkSteel,
+        [0, 0.099, 0.08 - i * 0.045]
+      );
+    }
+
+    // M-LOK / Quad-rail ventilated handguard
+    this.addPart(group, new THREE.BoxGeometry(0.058, 0.06, 0.27), tanPolymer, [0, 0.048, -0.32]);
+    for (let v = 0; v < 4; v++) {
+      this.addPart(
+        group,
+        new THREE.BoxGeometry(0.062, 0.016, 0.032),
+        darkSteel,
+        [0, 0.05, -0.22 - v * 0.055]
+      );
+    }
+
+    // Heavy barrel, gas block, A2 front sight post & slotted muzzle compensator
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.015, 0.015, 0.24, 10),
+      new THREE.CylinderGeometry(0.015, 0.016, 0.25, 12),
       alloy,
       [0, 0.052, -0.5],
       [Math.PI / 2, 0, 0]
     );
+    this.addPart(group, new THREE.BoxGeometry(0.024, 0.055, 0.035), darkSteel, [0, 0.085, -0.47]);
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.022, 0.02, 0.065, 8),
+      new THREE.CylinderGeometry(0.022, 0.02, 0.068, 10),
       darkSteel,
-      [0, 0.052, -0.61],
+      [0, 0.052, -0.615],
       [Math.PI / 2, 0, 0]
     );
 
-    this.addPart(group, new THREE.BoxGeometry(0.056, 0.04, 0.28), darkSteel, [0, 0.004, -0.04]);
-    this.addPart(group, new THREE.BoxGeometry(0.044, 0.13, 0.062), tanPolymer, [0, -0.07, 0.06], [0.25, 0, 0]);
-    this.addPart(group, new THREE.BoxGeometry(0.036, 0.08, 0.048), tanPolymer, [0, -0.022, -0.31], [-0.35, 0, 0]);
+    // Lower receiver magwell, trigger guard, ergonomic pistol grip & angled foregrip
+    this.addPart(group, new THREE.BoxGeometry(0.056, 0.042, 0.28), darkSteel, [0, 0.004, -0.04]);
+    this.addPart(group, new THREE.BoxGeometry(0.044, 0.132, 0.062), tanPolymer, [0, -0.07, 0.06], [0.25, 0, 0]);
+    this.addPart(group, new THREE.BoxGeometry(0.036, 0.082, 0.052), tanPolymer, [0, -0.022, -0.31], [-0.35, 0, 0]);
 
-    // Removable Stanag Mag Group
+    // Removable Stanag Mag Group with witness ribs
     const magGroup = new THREE.Group();
-    this.addPart(magGroup, new THREE.BoxGeometry(0.038, 0.18, 0.068), alloy, [0, -0.105, -0.12], [-0.18, 0, 0]);
+    this.addPart(magGroup, new THREE.BoxGeometry(0.038, 0.185, 0.068), alloy, [0, -0.105, -0.12], [-0.18, 0, 0]);
+    this.addPart(magGroup, new THREE.BoxGeometry(0.042, 0.15, 0.014), darkSteel, [0, -0.105, -0.12], [-0.18, 0, 0]);
+    this.addPart(magGroup, new THREE.BoxGeometry(0.042, 0.018, 0.072), tanPolymer, [0, -0.19, -0.136], [-0.18, 0, 0]);
     group.add(magGroup);
     this.arMagGroup = magGroup;
 
     // Articulated Charging Handle / Bolt
     this.arBoltMesh = this.addPart(
       group,
-      new THREE.BoxGeometry(0.032, 0.016, 0.04),
+      new THREE.BoxGeometry(0.034, 0.016, 0.042),
       alloy,
       [-0.026, 0.072, 0.08]
     );
 
-    // ACOG / Tactical scope + green dot
+    // ACOG / Tactical scope + objective hood + glowing chevron dot
+    this.addPart(group, new THREE.BoxGeometry(0.036, 0.022, 0.09), alloy, [0, 0.104, -0.03]);
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.022, 0.024, 0.13, 10),
+      new THREE.CylinderGeometry(0.024, 0.026, 0.135, 12),
       darkSteel,
-      [0, 0.118, -0.03],
+      [0, 0.122, -0.03],
       [Math.PI / 2, 0, 0]
     );
-    this.addPart(group, new THREE.BoxGeometry(0.008, 0.008, 0.008), opticGlow, [0, 0.118, 0.032]);
+    this.addPart(group, new THREE.BoxGeometry(0.009, 0.009, 0.008), opticGlow, [0, 0.122, 0.036]);
+
+    // Collapsible SOPMOD stock + rubber buttpad
     this.addPart(group, new THREE.BoxGeometry(0.052, 0.095, 0.22), tanPolymer, [0, 0.035, 0.22]);
+    this.addPart(group, new THREE.BoxGeometry(0.054, 0.102, 0.024), darkSteel, [0, 0.032, 0.33]);
   }
 
   private buildProceduralSMG(group: THREE.Group): void {
-    const darkSteel = this.makeMat({ color: 0x22272c, roughness: 0.36, metalness: 0.86 });
-    const polymer = this.makeMat({ color: 0x15171a, roughness: 0.84, metalness: 0.14 });
-    const brushedAlloy = this.makeMat({ color: 0x4b525a, roughness: 0.28, metalness: 0.9 });
+    const darkSteel = this.makeMat({ color: 0x20252b, roughness: 0.34, metalness: 0.88 });
+    const polymer = this.makeMat({ color: 0x141619, roughness: 0.8, metalness: 0.16 });
+    const brushedAlloy = this.makeMat({ color: 0x4f5761, roughness: 0.26, metalness: 0.92 });
     const reticleGlow = this.makeMat({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
     });
 
+    // MP5 fluted upper receiver & cocking tube
     this.addPart(group, new THREE.BoxGeometry(0.062, 0.064, 0.34), darkSteel, [0, 0.048, -0.04]);
-    this.addPart(group, new THREE.BoxGeometry(0.042, 0.014, 0.31), brushedAlloy, [0, 0.085, -0.04]);
-    this.addPart(group, new THREE.BoxGeometry(0.056, 0.054, 0.18), polymer, [0, 0.046, -0.27]);
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.015, 0.015, 0.16, 10),
+      new THREE.CylinderGeometry(0.016, 0.016, 0.28, 10),
+      darkSteel,
+      [0, 0.076, -0.16],
+      [Math.PI / 2, 0, 0]
+    );
+    this.addPart(group, new THREE.BoxGeometry(0.042, 0.014, 0.31), brushedAlloy, [0, 0.088, -0.04]);
+    this.addPart(group, new THREE.BoxGeometry(0.058, 0.054, 0.185), polymer, [0, 0.046, -0.27]);
+
+    // Tri-lug barrel & suppressor/compensator + hooded front sight ring
+    this.addPart(
+      group,
+      new THREE.CylinderGeometry(0.015, 0.015, 0.16, 12),
       brushedAlloy,
       [0, 0.05, -0.37],
       [Math.PI / 2, 0, 0]
     );
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.022, 0.022, 0.06, 10),
+      new THREE.TorusGeometry(0.018, 0.004, 6, 12),
       darkSteel,
-      [0, 0.05, -0.43],
+      [0, 0.085, -0.33]
+    );
+    this.addPart(
+      group,
+      new THREE.CylinderGeometry(0.023, 0.023, 0.065, 12),
+      darkSteel,
+      [0, 0.05, -0.435],
       [Math.PI / 2, 0, 0]
     );
+
     this.addPart(group, new THREE.BoxGeometry(0.054, 0.038, 0.26), polymer, [0, 0.005, -0.02]);
-    this.addPart(group, new THREE.BoxGeometry(0.044, 0.13, 0.062), polymer, [0, -0.068, 0.065], [0.24, 0, 0]);
+    this.addPart(group, new THREE.BoxGeometry(0.044, 0.132, 0.062), polymer, [0, -0.068, 0.065], [0.24, 0, 0]);
     this.addPart(
       group,
       new THREE.CylinderGeometry(0.018, 0.021, 0.1, 8),
@@ -270,53 +349,74 @@ export class Weapon {
       [0.08, 0, 0]
     );
 
-    // Removable MP5 Stick Mag Group
+    // Removable MP5 Curved 9mm Stick Mag Group
     const smgMag = new THREE.Group();
-    this.addPart(smgMag, new THREE.BoxGeometry(0.036, 0.24, 0.052), darkSteel, [0, -0.125, -0.115], [-0.14, 0, 0]);
+    this.addPart(smgMag, new THREE.BoxGeometry(0.034, 0.24, 0.052), darkSteel, [0, -0.125, -0.115], [-0.16, 0, 0]);
+    this.addPart(smgMag, new THREE.BoxGeometry(0.038, 0.2, 0.012), brushedAlloy, [0, -0.125, -0.115], [-0.16, 0, 0]);
     group.add(smgMag);
     this.smgMagGroup = smgMag;
 
     // Articulated Forward HK Charging Handle
     this.smgBoltMesh = this.addPart(
       group,
-      new THREE.BoxGeometry(0.035, 0.018, 0.022),
+      new THREE.BoxGeometry(0.038, 0.018, 0.024),
       brushedAlloy,
-      [-0.035, 0.068, -0.24]
+      [-0.035, 0.074, -0.24]
     );
 
-    this.addPart(group, new THREE.BoxGeometry(0.048, 0.036, 0.068), darkSteel, [0, 0.108, -0.01]);
-    this.addPart(group, new THREE.BoxGeometry(0.006, 0.006, 0.006), reticleGlow, [0, 0.11, -0.01]);
-    this.addPart(group, new THREE.BoxGeometry(0.058, 0.085, 0.022), polymer, [0, 0.025, 0.22]);
+    // Reflex Red-Dot Sight Housing + Cyan Reticle
+    this.addPart(group, new THREE.BoxGeometry(0.048, 0.038, 0.072), darkSteel, [0, 0.11, -0.01]);
+    this.addPart(group, new THREE.BoxGeometry(0.007, 0.007, 0.007), reticleGlow, [0, 0.112, -0.01]);
+
+    // Twin collapsing stock rails + buttpad
+    this.addPart(group, new THREE.BoxGeometry(0.008, 0.01, 0.18), brushedAlloy, [-0.028, 0.042, 0.14]);
+    this.addPart(group, new THREE.BoxGeometry(0.008, 0.01, 0.18), brushedAlloy, [0.028, 0.042, 0.14]);
+    this.addPart(group, new THREE.BoxGeometry(0.058, 0.088, 0.024), polymer, [0, 0.025, 0.22]);
   }
 
   private buildProceduralFlamethrower(group: THREE.Group): void {
-    const oliveTank = this.makeMat({ color: 0x4b5638, roughness: 0.6, metalness: 0.45 });
-    const hazardOrange = this.makeMat({ color: 0xd97706, roughness: 0.48, metalness: 0.4 });
-    const brass = this.makeMat({ color: 0xb48a3e, roughness: 0.35, metalness: 0.85 });
-    const charredSteel = this.makeMat({ color: 0x24272b, roughness: 0.5, metalness: 0.8 });
+    const oliveTank = this.makeMat({ color: 0x4b5638, roughness: 0.56, metalness: 0.48 });
+    const hazardOrange = this.makeMat({ color: 0xd97706, roughness: 0.44, metalness: 0.45 });
+    const brass = this.makeMat({ color: 0xc29542, roughness: 0.3, metalness: 0.88 });
+    const charredSteel = this.makeMat({ color: 0x222529, roughness: 0.46, metalness: 0.82 });
     const pilotGlow = this.makeMat({
-      color: 0xff7b00,
-      emissive: 0xff5500,
-      emissiveIntensity: 2.2,
-      roughness: 0.2,
+      color: 0x38bdf8,
+      emissive: 0xff6b00,
+      emissiveIntensity: 2.5,
+      roughness: 0.15,
     });
 
-    this.addPart(group, new THREE.BoxGeometry(0.085, 0.082, 0.36), charredSteel, [0, 0.045, -0.06]);
+    this.addPart(group, new THREE.BoxGeometry(0.088, 0.084, 0.37), charredSteel, [0, 0.045, -0.06]);
+    // Pressure gauge dial on top receiver
+    this.addPart(
+      group,
+      new THREE.CylinderGeometry(0.022, 0.022, 0.016, 10),
+      brass,
+      [0.032, 0.092, -0.04],
+      [0, 0, -0.35]
+    );
 
-    // Removable Pressurized Fuel Canister Group
+    // Removable Pressurized Fuel Canister Group with hazard bands
     const canisterGroup = new THREE.Group();
     this.addPart(
       canisterGroup,
-      new THREE.CylinderGeometry(0.052, 0.052, 0.28, 12),
+      new THREE.CylinderGeometry(0.053, 0.053, 0.28, 14),
       hazardOrange,
       [0, -0.055, -0.14],
       [Math.PI / 2, 0, 0]
     );
     this.addPart(
       canisterGroup,
-      new THREE.CylinderGeometry(0.054, 0.054, 0.04, 12),
+      new THREE.CylinderGeometry(0.055, 0.055, 0.042, 14),
       charredSteel,
       [0, -0.055, -0.25],
+      [Math.PI / 2, 0, 0]
+    );
+    this.addPart(
+      canisterGroup,
+      new THREE.CylinderGeometry(0.055, 0.055, 0.032, 14),
+      brass,
+      [0, -0.055, -0.04],
       [Math.PI / 2, 0, 0]
     );
     group.add(canisterGroup);
@@ -325,52 +425,61 @@ export class Weapon {
     // Rotating Fuel Locking Latch
     this.flameLatchMesh = this.addPart(
       group,
-      new THREE.BoxGeometry(0.026, 0.052, 0.08),
+      new THREE.BoxGeometry(0.028, 0.054, 0.082),
       brass,
       [-0.055, -0.015, -0.14]
     );
 
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.048, 0.048, 0.12, 12),
+      new THREE.CylinderGeometry(0.048, 0.048, 0.14, 12),
       oliveTank,
       [-0.065, -0.02, -0.04],
       [Math.PI / 2, 0, 0]
     );
+    // Perforated barrel heat shroud & igniter nozzle
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.022, 0.024, 0.32, 10),
+      new THREE.CylinderGeometry(0.024, 0.026, 0.33, 12),
       charredSteel,
       [0, 0.048, -0.39],
       [Math.PI / 2, 0, 0]
     );
     this.addPart(
       group,
-      new THREE.CylinderGeometry(0.032, 0.032, 0.07, 10),
+      new THREE.CylinderGeometry(0.034, 0.032, 0.075, 12),
       brass,
       [0, 0.048, -0.53],
       [Math.PI / 2, 0, 0]
     );
-    this.addPart(group, new THREE.SphereGeometry(0.015, 8, 8), pilotGlow, [0, 0.022, -0.55]);
+    this.addPart(group, new THREE.SphereGeometry(0.016, 8, 8), pilotGlow, [0, 0.022, -0.555]);
     this.addPart(group, new THREE.BoxGeometry(0.048, 0.13, 0.064), oliveTank, [0, -0.062, 0.08], [0.22, 0, 0]);
   }
 
   private buildProceduralGrenade(group: THREE.Group): void {
-    const oliveBody = this.makeMat({ color: 0x3b4d32, roughness: 0.65, metalness: 0.35 });
-    const darkMetal = this.makeMat({ color: 0x22252a, roughness: 0.4, metalness: 0.85 });
-    const brassPin = this.makeMat({ color: 0xeab308, roughness: 0.3, metalness: 0.9 });
+    const oliveBody = this.makeMat({ color: 0x3b4d32, roughness: 0.58, metalness: 0.38 });
+    const darkMetal = this.makeMat({ color: 0x22252a, roughness: 0.36, metalness: 0.88 });
+    const brassPin = this.makeMat({ color: 0xeab308, roughness: 0.28, metalness: 0.92 });
     const indicatorMat = this.makeMat({
       color: 0xef4444,
       emissive: 0xef4444,
-      emissiveIntensity: 1.5,
-      roughness: 0.25,
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
     });
 
-    this.addPart(group, new THREE.SphereGeometry(0.072, 10, 8), oliveBody, [-0.04, 0.02, -0.06]);
-    this.addPart(group, new THREE.CylinderGeometry(0.024, 0.028, 0.045, 8), darkMetal, [-0.04, 0.095, -0.06]);
-    this.addPart(group, new THREE.BoxGeometry(0.014, 0.075, 0.03), darkMetal, [-0.01, 0.065, -0.06], [0, 0, -0.25]);
-    this.addPart(group, new THREE.TorusGeometry(0.018, 0.004, 6, 14), brassPin, [-0.068, 0.095, -0.045]);
-    this.addPart(group, new THREE.SphereGeometry(0.009, 6, 6), indicatorMat, [-0.04, 0.118, -0.06]);
+    this.addPart(group, new THREE.SphereGeometry(0.074, 14, 12), oliveBody, [-0.04, 0.02, -0.06]);
+    // Segmented fragmentation ribs
+    this.addPart(
+      group,
+      new THREE.TorusGeometry(0.071, 0.005, 6, 16),
+      darkMetal,
+      [-0.04, 0.02, -0.06],
+      [Math.PI / 2, 0, 0]
+    );
+    this.addPart(group, new THREE.CylinderGeometry(0.025, 0.029, 0.048, 10), darkMetal, [-0.04, 0.095, -0.06]);
+    this.addPart(group, new THREE.BoxGeometry(0.015, 0.082, 0.032), darkMetal, [-0.01, 0.065, -0.06], [0, 0, -0.25]);
+    this.addPart(group, new THREE.TorusGeometry(0.019, 0.004, 6, 14), brassPin, [-0.068, 0.095, -0.045]);
+    this.addPart(group, new THREE.SphereGeometry(0.01, 8, 8), indicatorMat, [-0.04, 0.12, -0.06]);
   }
 
   private resetReloadPartTransforms(): void {
@@ -387,7 +496,7 @@ export class Weapon {
       this.smgMagGroup.visible = true;
     }
     if (this.smgBoltMesh) {
-      this.smgBoltMesh.position.set(-0.035, 0.068, -0.24);
+      this.smgBoltMesh.position.set(-0.035, 0.074, -0.24);
     }
     if (this.flameCanisterGroup) {
       this.flameCanisterGroup.position.set(0, 0, 0);
@@ -426,7 +535,7 @@ export class Weapon {
       this.flameActiveTimer = 0.16;
       this.flameConeGroup.visible = true;
       this.muzzleLight.color.setHex(0xff6b1a);
-      this.muzzleLight.intensity = 6.5;
+      this.muzzleLight.intensity = 7.2;
       this.recoilZ = Math.min(0.035, this.recoilZ + 0.014);
       return;
     }
@@ -441,12 +550,14 @@ export class Weapon {
     this.recoilZ = Math.min(0.095, this.recoilZ + (isAR ? 0.056 : 0.036));
     this.recoilPitch = Math.min(0.18, this.recoilPitch + (isAR ? 0.09 : 0.06));
     this.recoilRoll = (Math.random() - 0.5) * (isAR ? 0.05 : 0.038);
-    this.muzzleFlashTimer = 0.048;
+    this.muzzleFlashTimer = 0.052;
     this.muzzleFlashGroup.visible = true;
     this.muzzleFlashGroup.position.z = isAR ? -0.64 : -0.47;
     this.muzzleFlashGroup.rotation.z = Math.random() * Math.PI * 2;
+    const scaleJitter = 0.88 + Math.random() * 0.28;
+    this.muzzleFlashGroup.scale.setScalar(scaleJitter);
     this.muzzleLight.color.setHex(0xffb347);
-    this.muzzleLight.intensity = isAR ? 6.2 : 4.8;
+    this.muzzleLight.intensity = isAR ? 7.0 : 5.4;
   }
 
   public update(
@@ -477,7 +588,7 @@ export class Weapon {
       const flicker = 0.85 + Math.random() * 0.35;
       this.flameConeGroup.scale.set(flicker, flicker, 0.9 + Math.random() * 0.3);
       this.flameConeGroup.rotation.z += dtSec * 14;
-      this.muzzleLight.intensity = 5 + Math.random() * 2.5;
+      this.muzzleLight.intensity = 5.5 + Math.random() * 2.5;
       if (this.flameActiveTimer <= 0) {
         this.flameConeGroup.visible = false;
         this.muzzleLight.intensity = 0;
@@ -514,7 +625,6 @@ export class Weapon {
         rYaw = cantEnv * 0.26;
         rDropY = cantEnv * 0.04;
 
-        // Mag remove (0.14..0.38) -> offscreen swap (0.38..0.52) -> mag insert (0.52..0.72)
         if (this.arMagGroup) {
           if (p < 0.16) {
             const u = p / 0.16;
@@ -561,17 +671,16 @@ export class Weapon {
             this.smgMagGroup.position.set(0, -0.36 * (1 - u), 0);
             this.supportArmGroup.position.set(0, -0.38 + u * 0.22, -0.12);
           } else if (p < 0.91) {
-            // MP5 Charging Handle slap
             const u = (p - 0.72) / 0.19;
             this.smgMagGroup.position.set(0, 0, 0);
             const slap = Math.sin(u * Math.PI);
             if (this.smgBoltMesh) {
-              this.smgBoltMesh.position.set(-0.035, 0.068 - slap * 0.012, -0.24 + slap * 0.05);
+              this.smgBoltMesh.position.set(-0.035, 0.074 - slap * 0.012, -0.24 + slap * 0.05);
             }
             this.supportArmGroup.position.set(-0.08, lerp(-0.16, 0.065, Math.min(1, u * 1.5)), lerp(-0.12, -0.23 + slap * 0.04, u));
           } else {
             const u = (p - 0.91) / 0.09;
-            if (this.smgBoltMesh) this.smgBoltMesh.position.set(-0.035, 0.068, -0.24);
+            if (this.smgBoltMesh) this.smgBoltMesh.position.set(-0.035, 0.074, -0.24);
             this.supportArmGroup.position.set(lerp(-0.08, -0.24, u), lerp(0.065, -0.26, u), lerp(-0.22, 0.02, u));
           }
         }

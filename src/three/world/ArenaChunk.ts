@@ -109,12 +109,16 @@ export class ArenaChunk {
 
       for (let t = 0; t < 7; t++) {
         const r = 21.4 + t * 1.78;
+        const blockX = cx * r;
+        const blockZ = -22 + cz * r;
+        // Prevent outer-tier northern stand blocks from clipping through the Exit Gate wall (z = -41.0)
+        if (blockZ < -39.2 && Math.abs(blockX) < 16.5) continue;
         const h = 2.6 + t * 1.24;
         const block = new THREE.Mesh(
           this.tGeo(new THREE.BoxGeometry(5.6, h, 2.0)),
           t % 2 === 0 ? standMat : wallMat
         );
-        block.position.set(cx * r, h * 0.5, -22 + cz * r);
+        block.position.set(blockX, h * 0.5, blockZ);
         block.rotation.y = -ang + Math.PI / 2;
         this.root.add(block);
       }
@@ -358,21 +362,31 @@ export class ArenaChunk {
 
   private createArenaFloorTex(aniso: number): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
+    c.width = 512;
+    c.height = 512;
     const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#1e191b';
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = '#110d0e';
-    ctx.lineWidth = 4;
-    for (let i = 0; i <= 256; i += 64) {
+    ctx.fillStyle = '#1d1719';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 3200; i++) {
+      const v = 20 + (i % 18);
+      ctx.fillStyle = `rgba(${v + 6},${v},${v + 2},0.45)`;
+      ctx.fillRect((i * 73) % 512, (i * 139) % 512, 3, 3);
+    }
+    ctx.strokeStyle = '#0e0a0c';
+    ctx.lineWidth = 5;
+    for (let i = 0; i <= 512; i += 64) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
-      ctx.lineTo(i, 256);
+      ctx.lineTo(i, 512);
       ctx.moveTo(0, i);
-      ctx.lineTo(256, i);
+      ctx.lineTo(512, i);
       ctx.stroke();
     }
+    ctx.strokeStyle = 'rgba(153, 27, 27, 0.22)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(256, 256, 180, 0, Math.PI * 2);
+    ctx.stroke();
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = THREE.RepeatWrapping;
@@ -398,29 +412,32 @@ export class ArenaChunk {
     const openU = Math.max(0, Math.min(1, state.openProgress));
     this.exitDustProgress = Math.max(0, Math.min(1, state.dustProgress ?? (openU > 0 && openU < 0.99 ? 0.7 : 0)));
 
-    // Retract locking bars outward into stone pillars & turn core green once unlocked
-    this.exitLockBarLeft.position.x = -1.7 - lockU * 2.6;
-    this.exitLockBarRight.position.x = 1.7 + lockU * 2.6;
-    this.exitLockBarLeft.visible = openU < 0.15;
-    this.exitLockBarRight.visible = openU < 0.15;
+    // Retract locking bars completely into stone pillars & hide before gate wings swing open
+    this.exitLockBarLeft.position.x = -1.7 - lockU * 3.6;
+    this.exitLockBarRight.position.x = 1.7 + lockU * 3.6;
+    this.exitLockBarLeft.visible = openU <= 0.02 && lockU < 0.98;
+    this.exitLockBarRight.visible = openU <= 0.02 && lockU < 0.98;
 
     this.exitLockCoreMat.color.setHex(lockU >= 0.85 ? 0x22c55e : 0xdc2626);
     this.exitLockCoreMat.emissive.setHex(lockU >= 0.85 ? 0x22c55e : 0xdc2626);
     this.exitLockCore.position.y = 3.25 + lockU * 0.45;
-    this.exitLockCore.visible = openU < 0.1;
+    this.exitLockCore.visible = openU <= 0.02;
 
-    // Tension chains drop downward to side anchors as lock releases
-    this.exitChainLeft.position.y = 4.4 - lockU * 2.8;
-    this.exitChainLeft.position.x = -2.3 - lockU * 1.9;
-    this.exitChainLeft.rotation.z = -0.82 - lockU * 0.65;
-    this.exitChainRight.position.y = 4.4 - lockU * 2.8;
-    this.exitChainRight.position.x = 2.3 + lockU * 1.9;
-    this.exitChainRight.rotation.z = 0.82 + lockU * 0.65;
+    // Retract tension chains vertically toward side pillars (never poking horizontally across doorway) & hide on open
+    this.exitChainLeft.position.y = 4.4 - lockU * 1.6;
+    this.exitChainLeft.position.x = -2.3 - lockU * 2.5;
+    this.exitChainLeft.rotation.z = -0.82 * (1 - lockU * 0.85);
+    this.exitChainLeft.visible = openU <= 0.02 && lockU < 0.98;
 
-    // Double hinged doors rotate cleanly outward
+    this.exitChainRight.position.y = 4.4 - lockU * 1.6;
+    this.exitChainRight.position.x = 2.3 + lockU * 2.5;
+    this.exitChainRight.rotation.z = 0.82 * (1 - lockU * 0.85);
+    this.exitChainRight.visible = openU <= 0.02 && lockU < 0.98;
+
+    // Double hinged doors swing outward toward the plaza (zero collision with pillars or bars)
     const ang = openU * 1.42;
-    this.exitGateLeft.rotation.y = -ang;
-    this.exitGateRight.rotation.y = ang;
+    this.exitGateLeft.rotation.y = ang;
+    this.exitGateRight.rotation.y = -ang;
     this.exitLight.intensity = openU * 44;
     // Fade flat dawn mist plane out smoothly once the full 3D exterior plaza fades into view
     (this.exitDawnBackdrop.material as THREE.MeshBasicMaterial).opacity =

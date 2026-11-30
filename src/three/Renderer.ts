@@ -44,10 +44,11 @@ export class GameRenderer {
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
+      precision: 'highp',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.22;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
     );
@@ -71,9 +72,11 @@ export class GameRenderer {
 
   public setupEnvironment(scene: THREE.Scene): void {
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    pmremGenerator.compileCubemapShader();
     const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.03);
     scene.environment = this.envRenderTarget.texture;
+    scene.environmentIntensity = 1.15;
     roomEnv.dispose();
     pmremGenerator.dispose();
   }

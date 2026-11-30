@@ -129,7 +129,7 @@ export class ZombieCrowdManager {
 
       // Keep sightlines open at the Elevator Entrance Gate (south) and Giant Exit Gate (north)
       const isSouthEntranceGap = z > -1.5 && Math.abs(x) < 5.6;
-      const isNorthExitGap = z < -38.5 && Math.abs(x) < 6.8;
+      const isNorthExitGap = (z < -38.5 && Math.abs(x) < 7.2) || z < -39.5;
       if (isSouthEntranceGap || isNorthExitGap) {
         continue;
       }
@@ -144,11 +144,24 @@ export class ZombieCrowdManager {
 
       const c = tintPalette[placed % tintPalette.length];
       this.torsoMesh.setColorAt(placed, c);
+      const skinTint = new THREE.Color().setHSL(
+        0.24 + (placed % 5) * 0.02,
+        0.14,
+        0.38 + (placed % 4) * 0.04
+      );
+      this.headMesh.setColorAt(placed, skinTint);
+      this.armsMesh.setColorAt(placed, skinTint);
       placed++;
     }
 
     if (this.torsoMesh.instanceColor) {
       this.torsoMesh.instanceColor.needsUpdate = true;
+    }
+    if (this.headMesh.instanceColor) {
+      this.headMesh.instanceColor.needsUpdate = true;
+    }
+    if (this.armsMesh.instanceColor) {
+      this.armsMesh.instanceColor.needsUpdate = true;
     }
   }
 

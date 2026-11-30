@@ -334,6 +334,9 @@ export class Zombie {
       map: getContactShadowTexture(),
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
       opacity: variant === 'boss' ? 0.85 : 0.72,
     });
     this.disposableGeometries.push(shadowGeo);
@@ -448,10 +451,15 @@ export class Zombie {
 
     const reg = (geo: THREE.BufferGeometry, mat: THREE.MeshStandardMaterial) => {
       this.disposableGeometries.push(geo);
-      const m = new THREE.Mesh(geo, mat.clone());
-      this.disposableMaterials.push(m.material as THREE.Material);
+      if (mat.userData.baseEmissiveHex === undefined) {
+        mat.userData.baseEmissiveHex = mat.emissive.getHex();
+        mat.userData.baseEmissiveIntensity = mat.emissiveIntensity;
+      }
+      const m = new THREE.Mesh(geo, mat);
+      m.userData.baseEmissiveHex = mat.userData.baseEmissiveHex;
+      m.userData.baseEmissiveIntensity = mat.userData.baseEmissiveIntensity;
       m.castShadow = true;
-      m.receiveShadow = true;
+      m.receiveShadow = false;
       this.proceduralMeshes.push(m);
       return m;
     };
@@ -619,10 +627,15 @@ export class Zombie {
 
     const registerMesh = (geo: THREE.BufferGeometry, mat: THREE.MeshStandardMaterial) => {
       this.disposableGeometries.push(geo);
-      const m = new THREE.Mesh(geo, mat.clone());
-      this.disposableMaterials.push(m.material as THREE.Material);
+      if (mat.userData.baseEmissiveHex === undefined) {
+        mat.userData.baseEmissiveHex = mat.emissive.getHex();
+        mat.userData.baseEmissiveIntensity = mat.emissiveIntensity;
+      }
+      const m = new THREE.Mesh(geo, mat);
+      m.userData.baseEmissiveHex = mat.userData.baseEmissiveHex;
+      m.userData.baseEmissiveIntensity = mat.userData.baseEmissiveIntensity;
       m.castShadow = true;
-      m.receiveShadow = true;
+      m.receiveShadow = false;
       this.proceduralMeshes.push(m);
       return m;
     };
@@ -634,10 +647,14 @@ export class Zombie {
     this.rightLegPivot.position.set(0.145, 0.82, 0);
     const lThigh = registerMesh(new THREE.BoxGeometry(0.19, 0.42, 0.21), pantsMat);
     lThigh.position.y = -0.2;
+    const lKnee = registerMesh(new THREE.BoxGeometry(0.17, 0.09, 0.19), variant === 'armored' ? coatMat : woundMat);
+    lKnee.position.set(0, -0.39, 0.03);
     const lShin = registerMesh(new THREE.BoxGeometry(0.16, 0.4, 0.18), this.uidNum % 3 === 0 ? skinMat : pantsMat);
     lShin.position.set(-0.01, -0.58, 0.02);
     lShin.rotation.z = asymSign * 0.05;
-    this.leftLegPivot.add(lThigh, lShin);
+    const lBoot = registerMesh(new THREE.BoxGeometry(0.175, 0.11, 0.25), pantsMat);
+    lBoot.position.set(-0.01, -0.78, 0.05);
+    this.leftLegPivot.add(lThigh, lKnee, lShin, lBoot);
 
     if (this.hasMissingLeg) {
       // Severed right thigh stump + exposed femur tip + blood clot
@@ -721,6 +738,11 @@ export class Zombie {
       const cranium = registerMesh(new THREE.BoxGeometry(0.29, 0.28, 0.3), skinMat);
       cranium.position.set(0, 0.2, 0.01);
       cranium.rotation.z = asymSign * 0.07;
+
+      const browRidge = registerMesh(new THREE.BoxGeometry(0.295, 0.05, 0.06), skinMat);
+      browRidge.position.set(0, 0.255, 0.145);
+      browRidge.rotation.z = asymSign * 0.07;
+      this.headPivot.add(browRidge);
 
       const jaw = registerMesh(new THREE.BoxGeometry(0.21, 0.09, 0.23), skinMat);
       jaw.position.set(-asymSign * 0.015, 0.04, 0.06);
@@ -884,10 +906,15 @@ export class Zombie {
 
     const reg = (geo: THREE.BufferGeometry, mat: THREE.MeshStandardMaterial) => {
       this.disposableGeometries.push(geo);
-      const m = new THREE.Mesh(geo, mat.clone());
-      this.disposableMaterials.push(m.material as THREE.Material);
+      if (mat.userData.baseEmissiveHex === undefined) {
+        mat.userData.baseEmissiveHex = mat.emissive.getHex();
+        mat.userData.baseEmissiveIntensity = mat.emissiveIntensity;
+      }
+      const m = new THREE.Mesh(geo, mat);
+      m.userData.baseEmissiveHex = mat.userData.baseEmissiveHex;
+      m.userData.baseEmissiveIntensity = mat.userData.baseEmissiveIntensity;
       m.castShadow = true;
-      m.receiveShadow = true;
+      m.receiveShadow = false;
       this.proceduralMeshes.push(m);
       return m;
     };
@@ -1524,20 +1551,26 @@ export class Zombie {
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer -= dtSec;
       for (const m of this.proceduralMeshes) {
-        (m.material as THREE.MeshStandardMaterial).emissive.setHex(0x8a1c1c);
+        const mat = m.material as THREE.MeshStandardMaterial;
+        mat.emissive.setHex(0x991b1b);
+        mat.emissiveIntensity = 1.35;
       }
     } else if (this.burnRemainingSec > 0) {
       const flicker = 0.6 + 0.4 * Math.sin(this.animTime * 24);
       for (const m of this.proceduralMeshes) {
-        (m.material as THREE.MeshStandardMaterial).emissive.setRGB(
-          0.65 * flicker,
-          0.22 * flicker,
-          0.02
-        );
+        const mat = m.material as THREE.MeshStandardMaterial;
+        mat.emissive.setRGB(0.65 * flicker, 0.22 * flicker, 0.02);
+        mat.emissiveIntensity = 1.25;
       }
     } else {
       for (const m of this.proceduralMeshes) {
-        (m.material as THREE.MeshStandardMaterial).emissive.setHex(0x000000);
+        const mat = m.material as THREE.MeshStandardMaterial;
+        const baseHex = (m.userData.baseEmissiveHex as number | undefined) ?? 0x000000;
+        const baseInt = (m.userData.baseEmissiveIntensity as number | undefined) ?? 1.0;
+        if (mat.emissive.getHex() !== baseHex) {
+          mat.emissive.setHex(baseHex);
+        }
+        mat.emissiveIntensity = baseInt;
       }
     }
 

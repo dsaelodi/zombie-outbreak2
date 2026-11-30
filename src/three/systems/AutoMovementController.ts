@@ -449,6 +449,12 @@ export class AutoMovementController {
     cameraRig.setBasePosition(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     cameraRig.setBaseHeadingYaw(this.headingYaw);
 
+    // At the start of Stage 2 (z = -90 .. -104), smoothly complete the Creature's slow retreat from behind the forest tree
+    if (this.route.stageIndex === 1 && this.playerPos.z > -106) {
+      const finishRetreatP = 1.78 + clamp((-90 - this.playerPos.z) / 14, 0, 0.22);
+      callbacks.onUpdateStage1Creature(finishRetreatP < 1.99, 1, finishRetreatP);
+    }
+
     this.footstepAccum -= dtSec;
     if (this.footstepAccum <= 0) {
       this.footstepAccum = 0.48;
@@ -573,21 +579,30 @@ export class AutoMovementController {
       const gateP = clamp(t / 1.4, 0, 1);
       callbacks.onSetVillageGate(gateP);
       callbacks.onUpdateStage1Creature(true, 0, 0);
-    } else if (t < 4.2) {
-      // Creature stands visible beyond gate, turns into forest fog
+    } else if (t < 3.8) {
+      // Creature turns beyond gate and darts behind the left forest tree
       callbacks.onSetVillageGate(1);
-      const u = clamp((t - 1.5) / 2.7, 0, 1);
-      callbacks.onUpdateStage1Creature(true, clamp(u * 1.4, 0, 1), clamp((u - 0.35) / 0.65, 0, 1));
-      if (!this.flagB && t >= 2.2) {
+      const u = clamp((t - 1.5) / 2.3, 0, 1);
+      callbacks.onUpdateStage1Creature(
+        true,
+        clamp(u * 1.4, 0, 1),
+        clamp((u - 0.25) / 0.75, 0, 1)
+      );
+      if (!this.flagB && t >= 2.1) {
         this.flagB = true;
-        callbacks.onStoryBanner('FOLLOW THE CREATURE', 'Entering Cursed Forest...', 'danger');
+        callbacks.onStoryBanner('FOLLOW THE CREATURE', 'It darted behind the forest trees...', 'danger');
       }
     } else {
-      // Walk automatically forward through the open iron gate into Stage 2!
-      callbacks.onUpdateStage1Creature(false, 1, 1);
+      // Player walks through the open iron gate while the Creature silently peeks from behind the left tree and slowly backs away
       cameraRig.setWalkBobState(true, 0.78);
       this.playerPos.z -= 5.1 * dtSec;
       cameraRig.setBasePosition(0, this.playerPos.y, this.playerPos.z);
+
+      const peekWalkP = 1.0 + clamp((-62 - this.playerPos.z) / 36, 0, 0.78);
+      callbacks.onUpdateStage1Creature(true, 1, peekWalkP);
+
+      const glanceWeight = Math.sin(clamp((-64 - this.playerPos.z) / 24, 0, 1) * Math.PI);
+      cameraRig.setBaseHeadingYaw(glanceWeight * 0.16);
 
       this.footstepAccum -= dtSec;
       if (this.footstepAccum <= 0) {

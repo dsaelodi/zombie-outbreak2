@@ -152,35 +152,52 @@ export class CorridorChunks {
     this.buildStage3UndergroundFacility(maxAniso);
   }
 
+  private sharedBloodDecalMat: THREE.MeshBasicMaterial | null = null;
+  private sharedBloodDecalGeo: THREE.PlaneGeometry | null = null;
+
   private addBloodDecal(x: number, z: number, size: number, rot = 0): void {
-    const tex = makeCanvasTex(
-      this.tracker,
-      128,
-      128,
-      (ctx) => {
-        ctx.clearRect(0, 0, 128, 128);
-        const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 54);
-        g.addColorStop(0, 'rgba(54, 5, 5, 0.92)');
-        g.addColorStop(0.6, 'rgba(98, 12, 12, 0.65)');
-        g.addColorStop(1, 'rgba(98, 12, 12, 0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 128, 128);
-      },
-      1
-    );
-    const mat = this.tracker.mat(
-      new THREE.MeshBasicMaterial({
-        map: tex,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-      })
-    );
-    const m = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(size, size * 1.15)), mat);
+    if (!this.sharedBloodDecalMat || !this.sharedBloodDecalGeo) {
+      const tex = makeCanvasTex(
+        this.tracker,
+        256,
+        256,
+        (ctx) => {
+          ctx.clearRect(0, 0, 256, 256);
+          const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 108);
+          g.addColorStop(0, 'rgba(54, 5, 5, 0.94)');
+          g.addColorStop(0.55, 'rgba(98, 12, 12, 0.68)');
+          g.addColorStop(1, 'rgba(98, 12, 12, 0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 256, 256);
+          for (let i = 0; i < 18; i++) {
+            const a = (i / 18) * Math.PI * 2;
+            const d = 32 + (i % 5) * 16;
+            const r = 6 + (i % 4) * 4;
+            ctx.fillStyle = 'rgba(72, 8, 8, 0.55)';
+            ctx.beginPath();
+            ctx.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        },
+        1
+      );
+      this.sharedBloodDecalMat = this.tracker.mat(
+        new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+      );
+      this.sharedBloodDecalGeo = this.tracker.geo(new THREE.PlaneGeometry(1, 1.15));
+    }
+    const m = new THREE.Mesh(this.sharedBloodDecalGeo, this.sharedBloodDecalMat);
     m.rotation.x = -Math.PI / 2;
     m.rotation.z = rot;
-    m.position.set(x, 0.02, z);
+    m.position.set(x, 0.022, z);
+    m.scale.set(size, size, 1);
     this.root.add(m);
   }
 
@@ -216,11 +233,37 @@ export class CorridorChunks {
 
     const road = new THREE.Mesh(
       this.tracker.geo(new THREE.PlaneGeometry(14, 102)),
-      this.tracker.mat(new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.9 }))
+      this.tracker.mat(new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.88 }))
     );
     road.rotation.x = -Math.PI / 2;
-    road.position.set(0, 0, -40);
+    road.position.set(0, 0.004, -40);
     this.root.add(road);
+
+    // Sidewalk stone curbs & checkpoint sandbag barricades
+    const curbMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x383c42, roughness: 0.9 }));
+    const curbGeo = this.tracker.geo(new THREE.BoxGeometry(1.1, 0.16, 100));
+    const curbL = new THREE.Mesh(curbGeo, curbMat);
+    curbL.position.set(-7.55, 0.08, -40);
+    const curbR = new THREE.Mesh(curbGeo, curbMat);
+    curbR.position.set(7.55, 0.08, -40);
+    this.root.add(curbL, curbR);
+
+    const sandbagMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x6b614b, roughness: 0.94 }));
+    const sandbagGeo = this.tracker.geo(new THREE.BoxGeometry(0.95, 0.34, 0.48));
+    for (const [bx, bz, ry] of [
+      [-3.2, -20.2, 0.18],
+      [-2.2, -20.3, -0.1],
+      [3.3, -50.2, -0.22],
+      [2.3, -50.3, 0.12],
+    ]) {
+      const sb1 = new THREE.Mesh(sandbagGeo, sandbagMat);
+      sb1.position.set(bx, 0.17, bz);
+      sb1.rotation.y = ry;
+      const sb2 = new THREE.Mesh(sandbagGeo, sandbagMat);
+      sb2.position.set(bx + 0.15, 0.48, bz);
+      sb2.rotation.y = -ry;
+      this.root.add(sb1, sb2);
+    }
 
     // Abandoned Village Houses with open front doors & porches
     const wallColors = [0x47413c, 0x3b4445, 0x4c3b34, 0x383c42];
@@ -549,13 +592,42 @@ export class CorridorChunks {
     const trailMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x201d18, roughness: 0.95 }));
     const trail = new THREE.Mesh(this.tracker.geo(new THREE.PlaneGeometry(8.5, 148)), trailMat);
     trail.rotation.x = -Math.PI / 2;
-    trail.position.set(0, 0.005, -163);
+    trail.position.set(0, 0.008, -163);
     this.root.add(trail);
+
+    // Remodeled mossy forest boulders & fallen dead logs flanking the misty trail
+    const rockMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x2b302c, roughness: 0.92 }));
+    const rockGeo = this.tracker.geo(new THREE.DodecahedronGeometry(1.15, 0));
+    for (const [rx, rz, rs] of [
+      [-5.6, -102, 1.2],
+      [5.8, -128, 1.45],
+      [-6.1, -148, 1.1],
+      [6.2, -174, 1.35],
+      [-5.5, -192, 1.25],
+      [5.9, -212, 1.4],
+    ]) {
+      const rock = new THREE.Mesh(rockGeo, rockMat);
+      rock.position.set(rx, rs * 0.45, rz);
+      rock.scale.set(rs * 1.2, rs * 0.75, rs);
+      rock.rotation.y = rz * 0.3;
+      this.root.add(rock);
+    }
 
     // Dead Twisted Trees along both sides of the misty forest road
     const barkMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x231d19, roughness: 0.95 }));
     const branchGeo = this.tracker.geo(new THREE.CylinderGeometry(0.12, 0.22, 3.8, 5));
     const trunkGeo = this.tracker.geo(new THREE.CylinderGeometry(0.32, 0.56, 8.8, 6));
+
+    // Dedicated thick cover tree just past the village gate (x = -4.2, z = -96.5) for the Creature to peek from
+    const peekTree = new THREE.Group();
+    const peekTrunk = new THREE.Mesh(this.tracker.geo(new THREE.CylinderGeometry(0.48, 0.72, 9.2, 7)), barkMat);
+    peekTrunk.position.y = 4.6;
+    const peekBr = new THREE.Mesh(branchGeo, barkMat);
+    peekBr.position.set(1.15, 5.8, 0.2);
+    peekBr.rotation.z = -0.78;
+    peekTree.add(peekTrunk, peekBr);
+    peekTree.position.set(-4.2, 0, -96.5);
+    this.root.add(peekTree);
 
     for (let z = -92; z >= -222; z -= 8.5) {
       for (const side of [-1, 1]) {
@@ -763,19 +835,19 @@ export class CorridorChunks {
     );
 
     const floor = new THREE.Mesh(
-      this.tracker.geo(new THREE.PlaneGeometry(24, 162)),
+      this.tracker.geo(new THREE.PlaneGeometry(24, 155.4)),
       this.tracker.mat(new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.48, metalness: 0.28 }))
     );
     floor.rotation.x = -Math.PI / 2;
-    floor.position.set(0, 0, -306);
+    floor.position.set(0, 0, -302.7);
     this.root.add(floor);
 
     const ceiling = new THREE.Mesh(
-      this.tracker.geo(new THREE.PlaneGeometry(24, 162)),
+      this.tracker.geo(new THREE.PlaneGeometry(24, 155.4)),
       this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x101619, roughness: 0.85, side: THREE.DoubleSide }))
     );
     ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.set(0, 6.2, -306);
+    ceiling.position.set(0, 6.2, -302.7);
     this.root.add(ceiling);
 
     const wallMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.55, metalness: 0.38 }));
@@ -1202,13 +1274,13 @@ export class CorridorChunks {
         side: THREE.DoubleSide,
       })
     );
-    this.elevatorDoorLeft = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.4, 4.2, 0.25)), elevDoorMat);
-    this.elevatorDoorLeft.position.set(-1.7, 2.1, -380.4);
-    this.elevatorDoorRight = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.4, 4.2, 0.25)), elevDoorMat);
-    this.elevatorDoorRight.position.set(1.7, 2.1, -380.4);
-    this.root.add(this.elevatorDoorLeft, this.elevatorDoorRight);
+    this.elevatorDoorLeft = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.4, 4.2, 0.22)), elevDoorMat);
+    this.elevatorDoorLeft.position.set(-1.7, 2.1, -380.52);
+    this.elevatorDoorRight = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(3.4, 4.2, 0.22)), elevDoorMat);
+    this.elevatorDoorRight.position.set(1.7, 2.1, -380.52);
+    playerCage.add(this.elevatorDoorLeft, this.elevatorDoorRight);
 
-    // Scrolling Shaft Structural Ribs visible outside elevator cage
+    // Scrolling Shaft Structural Ribs visible behind rear glass (-388.4) so entrance doorway is 100% clear
     const shaftGroup = new THREE.Group();
     const shaftMat = this.tracker.mat(new THREE.MeshStandardMaterial({ color: 0x1c1e24, metalness: 0.6, roughness: 0.5 }));
     const warnMat = this.tracker.mat(
@@ -1217,9 +1289,9 @@ export class CorridorChunks {
     for (let i = 0; i < 6; i++) {
       const y = -6 + i * 4;
       const beam = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(9.6, 0.45, 0.45)), shaftMat);
-      beam.position.set(0, y, -379.5);
+      beam.position.set(0, y, -388.4);
       const lamp = new THREE.Mesh(this.tracker.geo(new THREE.BoxGeometry(0.65, 0.28, 0.28)), warnMat);
-      lamp.position.set(i % 2 === 0 ? -3.1 : 3.1, y + 0.5, -379.4);
+      lamp.position.set(i % 2 === 0 ? -3.1 : 3.1, y + 0.5, -388.25);
       shaftGroup.add(beam, lamp);
     }
     this.root.add(shaftGroup);
@@ -1360,12 +1432,43 @@ export class CorridorChunks {
     this.creatureGroup.visible = visible;
     if (!visible) return;
     const t = Math.max(0, Math.min(1, turnProgress));
-    const w = Math.max(0, Math.min(1, walkAwayProgress));
-    // Starts facing toward camera (0 rad), then turns into the forest fog (Math.PI) and walks deeper
-    this.creatureGroup.rotation.y = t * Math.PI * 0.95;
-    this.creatureGroup.position.set(w * 1.4, 0, -80 - w * 14);
-    if (this.creatureHead) {
-      this.creatureHead.rotation.y = Math.sin(t * Math.PI) * -0.45;
+    const w = Math.max(0, Math.min(2, walkAwayProgress));
+
+    if (w <= 1.0) {
+      // Phase 1: Turns beyond the village gate and darts behind the left forest cover tree (x = -3.45, z = -97.0)
+      const easeW = w * w * (3 - 2 * w);
+      this.creatureGroup.rotation.set(0, t * Math.PI * 0.92, 0);
+      this.creatureGroup.position.set(-easeW * 3.45, 0, -80 - easeW * 17.0);
+      this.creatureGroup.scale.setScalar(1.0);
+      if (this.creatureHead) {
+        this.creatureHead.rotation.set(0, Math.sin(t * Math.PI) * 0.45, 0);
+      }
+      return;
+    }
+
+    // Phase 2 (w = 1.0 .. 2.0): Silently peeks out from behind the forest tree trunk, then slowly backs away into the dark mist
+    const peekPhase = w - 1.0;
+    if (peekPhase < 0.45) {
+      const sway = Math.sin(peekPhase * Math.PI * 4) * 0.03;
+      this.creatureGroup.position.set(-3.45 + sway, -0.15, -97.0);
+      this.creatureGroup.rotation.set(0.08, 0.18, -0.34);
+      this.creatureGroup.scale.setScalar(1.0);
+      if (this.creatureHead) {
+        this.creatureHead.rotation.set(-0.06, 0.12, 0.24);
+      }
+    } else {
+      const retreatU = (peekPhase - 0.45) / 0.55;
+      const easeRetreat = retreatU * retreatU * (3 - 2 * retreatU);
+      this.creatureGroup.position.set(
+        -3.45 - easeRetreat * 6.8,
+        -0.15 - easeRetreat * 0.35,
+        -97.0 - easeRetreat * 12.5
+      );
+      this.creatureGroup.rotation.set(0.08, 0.18 + easeRetreat * 0.35, -0.34 * (1 - easeRetreat));
+      this.creatureGroup.scale.setScalar(Math.max(0.01, 1.0 - easeRetreat * 0.45));
+      if (retreatU >= 0.98) {
+        this.creatureGroup.visible = false;
+      }
     }
   }
 
@@ -1393,8 +1496,8 @@ export class CorridorChunks {
     const eased = p * p * (3 - 2 * p);
     const setDoors = (openP: number) => {
       const o = clamp01(openP);
-      if (this.kingElevDoorLeft) this.kingElevDoorLeft.position.x = -1.08 - o * 2.05;
-      if (this.kingElevDoorRight) this.kingElevDoorRight.position.x = 1.08 + o * 2.05;
+      if (this.kingElevDoorLeft) this.kingElevDoorLeft.position.x = -1.08 - o * 1.45;
+      if (this.kingElevDoorRight) this.kingElevDoorRight.position.x = 1.08 + o * 1.45;
     };
 
     const setWalkGait = (speedWeight: number) => {
@@ -1554,34 +1657,45 @@ export class CorridorChunks {
 
     const pulse = 0.6 + 0.4 * Math.sin(elapsedSec * 4.5);
     for (const l of this.pulseLights) {
-      l.intensity = 8 + pulse * 10;
+      const near = Math.abs(l.position.z - playerZ) < 68;
+      l.visible = near;
+      if (near) l.intensity = 8 + pulse * 10;
     }
     for (const fl of this.flickerLights) {
-      const n = Math.sin(elapsedSec * fl.speed) * Math.cos(elapsedSec * (fl.speed * 0.37));
-      fl.light.intensity = n > -0.45 ? fl.base * (0.7 + 0.3 * Math.abs(n)) : fl.base * 0.16;
+      const near = Math.abs(fl.light.position.z - playerZ) < 68;
+      fl.light.visible = near;
+      if (near) {
+        const n = Math.sin(elapsedSec * fl.speed) * Math.cos(elapsedSec * (fl.speed * 0.37));
+        fl.light.intensity = n > -0.45 ? fl.base * (0.7 + 0.3 * Math.abs(n)) : fl.base * 0.16;
+      }
     }
     for (const m of this.flickerMats) {
       m.emissiveIntensity = 0.9 + pulse * 0.9;
     }
 
-    // Swaying hanging corpse props in Cursed Forest
-    for (const hc of this.hangingCorpses) {
-      hc.group.rotation.z = Math.sin(elapsedSec * 1.45 + hc.phase) * hc.amp;
-      hc.group.rotation.x = Math.cos(elapsedSec * 1.1 + hc.phase) * (hc.amp * 0.55);
-    }
-
-    // Falling forest leaves
-    if (this.leavesPoints && this.leavesBaseY) {
-      const attr = this.leavesPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      for (let i = 0; i < this.leavesBaseY.length; i++) {
-        arr[i * 3 + 1] -= dtSec * (0.55 + (i % 4) * 0.14);
-        arr[i * 3] += Math.sin(elapsedSec * 1.6 + i) * dtSec * 0.35;
-        if (arr[i * 3 + 1] < 0.08) {
-          arr[i * 3 + 1] = 6.5;
-        }
+    // Swaying hanging corpse props & falling leaves in Cursed Forest (only updated when player is in/near Stage 2)
+    const inForestRange = playerZ <= -65 && playerZ >= -242;
+    if (inForestRange) {
+      for (const hc of this.hangingCorpses) {
+        if (Math.abs(hc.group.position.z - playerZ) > 55) continue;
+        hc.group.rotation.z = Math.sin(elapsedSec * 1.45 + hc.phase) * hc.amp;
+        hc.group.rotation.x = Math.cos(elapsedSec * 1.1 + hc.phase) * (hc.amp * 0.55);
       }
-      attr.needsUpdate = true;
+      if (this.leavesPoints && this.leavesBaseY) {
+        this.leavesPoints.visible = true;
+        const attr = this.leavesPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        for (let i = 0; i < this.leavesBaseY.length; i++) {
+          arr[i * 3 + 1] -= dtSec * (0.55 + (i % 4) * 0.14);
+          arr[i * 3] += Math.sin(elapsedSec * 1.6 + i) * dtSec * 0.35;
+          if (arr[i * 3 + 1] < 0.08) {
+            arr[i * 3 + 1] = 6.5;
+          }
+        }
+        attr.needsUpdate = true;
+      }
+    } else if (this.leavesPoints) {
+      this.leavesPoints.visible = false;
     }
 
     // Facility emergency alarm strobing
@@ -1598,6 +1712,9 @@ export class CorridorChunks {
       }
     }
     for (const pt of this.facilityAlarmLights) {
+      const near = Math.abs(pt.position.z - playerZ) < 72;
+      pt.visible = near;
+      if (!near) continue;
       if (this.facilityAlarmActive) {
         pt.color.setHex(0xef4444);
         pt.intensity = 8 + alarmFlash * 16;
@@ -1607,8 +1724,20 @@ export class CorridorChunks {
       }
     }
 
-    // Animate suspended Human Test Subjects & rising tube bubbles
-    updateContainmentTubes(this.containmentTubes, dtSec, elapsedSec);
+    // Animate suspended Human Test Subjects & rising tube bubbles only for nearby tubes (< 52m)
+    const nearbyTubes = this.containmentTubes.filter(
+      (t) => Math.abs(t.group.position.z - playerZ) < 52
+    );
+    updateContainmentTubes(nearbyTubes, dtSec, elapsedSec);
+    if (this.kingElevLight) {
+      this.kingElevLight.visible = playerZ < -335;
+    }
+    if (this.elevatorInteriorLight) {
+      this.elevatorInteriorLight.visible = playerZ < -345;
+    }
+    if (this.elevatorEmergencyLight) {
+      this.elevatorEmergencyLight.visible = this.elevatorDescending && playerZ < -350;
+    }
 
     // Wing E Freight beacon flash when King descends
     if (this.kingElevBeaconMat) {

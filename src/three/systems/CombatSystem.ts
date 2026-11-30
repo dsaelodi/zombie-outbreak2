@@ -51,12 +51,30 @@ export interface CombatCallbacks {
 export class CombatSystem {
   private groanCooldownTimer = 2.0;
   private bossProjectiles: BossBioProjectile[] = [];
-  private readonly orbGeo = new THREE.DodecahedronGeometry(0.24);
-  private readonly orbMat = new THREE.MeshBasicMaterial({ color: 0x84cc16 });
-  private readonly spikeGeo = new THREE.ConeGeometry(0.16, 0.72, 5);
-  private readonly spikeMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-  private readonly waveGeo = new THREE.BoxGeometry(2.6, 0.42, 0.52);
-  private readonly waveMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+  private readonly orbGeo = new THREE.DodecahedronGeometry(0.24, 1);
+  private readonly orbMat = new THREE.MeshBasicMaterial({
+    color: 0xa3e635,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly spikeGeo = new THREE.ConeGeometry(0.16, 0.76, 6);
+  private readonly spikeMat = new THREE.MeshBasicMaterial({
+    color: 0xf87171,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly waveGeo = new THREE.BoxGeometry(2.7, 0.44, 0.54);
+  private readonly waveMat = new THREE.MeshBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
 
   private readonly _tracerStart = new THREE.Vector3();
   private readonly _tracerEnd = new THREE.Vector3();

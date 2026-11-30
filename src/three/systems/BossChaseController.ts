@@ -509,37 +509,32 @@ export class BossChaseController {
           this.survivor.root.visible = true;
           this.animateRunnerPose(this.chaseElapsedSec);
         }
-        // Position camera ahead/beside survivor looking back to show BOTH runner & upright Boss
+        // Position camera ahead/beside survivor and actively track the pursuing Boss
         const fwd = this.getCurrentSegmentForward();
         const rightX = -fwd.z;
         const rightZ = fwd.x;
         this._camPos.set(
-          this._survPos.x + fwd.x * 2.8 + rightX * 3.8,
-          2.35,
-          this._survPos.z + fwd.z * 2.8 + rightZ * 3.8
+          this._survPos.x + fwd.x * 2.6 + rightX * 3.4,
+          2.25,
+          this._survPos.z + fwd.z * 2.6 + rightZ * 3.4
         );
         this._lookAt.set(
-          lerp(boss.root.position.x, this._survPos.x, 0.45),
-          1.85,
-          lerp(boss.root.position.z, this._survPos.z, 0.45)
+          lerp(boss.root.position.x, this._survPos.x, 0.22),
+          2.05 + boss.root.position.y * 0.7,
+          lerp(boss.root.position.z, this._survPos.z, 0.22)
         );
-        cameraRig.setCinematicPose(true, this._camPos, this._lookAt, 60, 0.04, 7.5);
+        cameraRig.setCinematicPose(true, this._camPos, this._lookAt, 60, 0.04, 8.5);
       } else {
         if (this.survivor) this.survivor.root.visible = false;
         cameraRig.setCinematicPose(false);
         cameraRig.setBasePosition(this.playerPos.x, 1.68, this.playerPos.z);
         cameraRig.setChaseSprintState(true, 1.0);
 
-        const segFwd = this.getCurrentSegmentForward();
-        const sprintYaw = Math.atan2(-segFwd.x, -segFwd.z);
+        // Lock 1st-person sprint POV base heading 100% onto the pursuing Boss so camera always tracks him
         const bossDx = boss.root.position.x - this.playerPos.x;
         const bossDz = boss.root.position.z - this.playerPos.z;
         const bossYaw = Math.atan2(-bossDx, -bossDz);
-
-        let diff = bossYaw - sprintYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        cameraRig.setBaseHeadingYaw(sprintYaw + diff * 0.72);
+        cameraRig.setBaseHeadingYaw(bossYaw);
 
         this.footstepAccum -= dtSec;
         if (this.footstepAccum <= 0) {

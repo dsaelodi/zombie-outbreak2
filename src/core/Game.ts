@@ -1271,6 +1271,24 @@ export class Game {
       }
     }
 
+    // Automatically track Boss position with camera base heading during Stage 4 Phase 2 combat
+    if (
+      this.session.stageIndex === 3 &&
+      bossEntity &&
+      bossEntity.state !== 'dead' &&
+      !bossEntity.cinematicControlled &&
+      bossEntity.bossSuperPhase === 2 &&
+      !this.chaseController.isActive() &&
+      !this.stage4Cinematic.isActive()
+    ) {
+      const playerFeet = this.cameraRig.getPlayerFeetPosition();
+      const bDx = bossEntity.root.position.x - playerFeet.x;
+      const bDz = bossEntity.root.position.z - playerFeet.z;
+      if (Math.hypot(bDx, bDz) > 0.5) {
+        this.cameraRig.setBaseHeadingYaw(Math.atan2(-bDx, -bDz));
+      }
+    }
+
     // Player aiming remains 100% active during walking, combat, and FPS beats
     this.cameraRig.setAimParallax(input.aimX, input.aimY);
     this.cameraRig.update(scaledDt);

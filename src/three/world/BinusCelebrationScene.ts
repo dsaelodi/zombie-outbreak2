@@ -119,11 +119,11 @@ export class SignAndBannerController {
       this.signTexts.push(BINUS_WOODEN_SIGN_TEXT);
     }
 
-    // 3 large waving "AYO GABUNG BINUS" overhead banners held by twin poles
+    // 3 large waving "AYO GABUNG BINUS" overhead banners held high by twin poles (above human height)
     const bannerSpecs = [
-      { x: 0, y: 0, z: -59.0, rotY: 0, width: 8.6, height: 2.55, poleHeight: 5.2 },
-      { x: -9.8, y: 0, z: -64.5, rotY: 0.42, width: 7.4, height: 2.25, poleHeight: 4.8 },
-      { x: 9.8, y: 0, z: -64.5, rotY: -0.42, width: 7.4, height: 2.25, poleHeight: 4.8 },
+      { x: 0, y: 0, z: -59.0, rotY: 0, width: 8.6, height: 2.35, poleHeight: 5.5 },
+      { x: -9.8, y: 0, z: -64.5, rotY: 0.42, width: 7.4, height: 2.15, poleHeight: 5.3 },
+      { x: 9.8, y: 0, z: -64.5, rotY: -0.42, width: 7.4, height: 2.15, poleHeight: 5.3 },
     ];
 
     for (let b = 0; b < bannerSpecs.length; b++) {
@@ -330,7 +330,7 @@ export class CrowdCelebrationController {
       this.tMat(new THREE.MeshStandardMaterial({ color: c, roughness: 0.82 }))
     );
 
-    // 36 vibrant human survivors arranged across the plaza, flanking the walkway & cheering around signs/banners
+    // 36 vibrant human survivors arranged across the plaza, standing cleanly behind sign poles (zero clipping)
     const spots: Array<{ x: number; z: number; rotY: number; behavior: HumanSurvivorSpec['behavior'] }> = [
       // Left & right welcoming cheering corridor just past Giant Exit Gate (z = -46 .. -56)
       { x: -5.4, z: -47.2, rotY: 0.45, behavior: 'jump_cheer' },
@@ -339,33 +339,33 @@ export class CrowdCelebrationController {
       { x: 4.3, z: -49.2, rotY: -0.35, behavior: 'jump_cheer' },
       { x: -6.8, z: -50.2, rotY: 0.55, behavior: 'clap' },
       { x: 6.7, z: -50.6, rotY: -0.5, behavior: 'wave_flag' },
-      // Sign holders near wooden GABUNG BINUS signs
-      { x: -4.9, z: -51.6, rotY: 0.15, behavior: 'sign_holder' },
-      { x: -2.7, z: -51.6, rotY: 0.15, behavior: 'sign_holder' },
-      { x: 2.8, z: -52.3, rotY: -0.15, behavior: 'sign_holder' },
-      { x: 5.0, z: -52.3, rotY: -0.15, behavior: 'sign_holder' },
-      { x: -2.3, z: -56.2, rotY: 0.05, behavior: 'sign_holder' },
-      { x: 0.0, z: -56.2, rotY: -0.05, behavior: 'sign_holder' },
+      // Sign holders standing 0.52m behind wooden GABUNG BINUS sign poles so raised hands grip poles cleanly
+      { x: -5.06, z: -51.76, rotY: 0.22, behavior: 'sign_holder' },
+      { x: -2.76, z: -52.27, rotY: 0.22, behavior: 'sign_holder' },
+      { x: 2.64, z: -52.94, rotY: -0.2, behavior: 'sign_holder' },
+      { x: 4.96, z: -52.48, rotY: -0.2, behavior: 'sign_holder' },
+      { x: -2.40, z: -56.68, rotY: 0.04, behavior: 'sign_holder' },
+      { x: -0.04, z: -56.77, rotY: 0.04, behavior: 'sign_holder' },
       // Midground celebration plaza & banner crew (z = -54 .. -65)
       { x: -8.2, z: -54.5, rotY: 0.35, behavior: 'jump_cheer' },
       { x: 8.1, z: -54.8, rotY: -0.35, behavior: 'jump_cheer' },
       { x: -6.4, z: -57.2, rotY: 0.25, behavior: 'clap' },
       { x: 6.5, z: -57.5, rotY: -0.25, behavior: 'wave_flag' },
-      { x: -4.4, z: -59.2, rotY: 0.04, behavior: 'sign_holder' },
-      { x: 4.4, z: -59.2, rotY: -0.04, behavior: 'sign_holder' },
-      { x: 4.7, z: -60.6, rotY: -0.28, behavior: 'sign_holder' },
-      { x: 6.9, z: -60.6, rotY: -0.28, behavior: 'sign_holder' },
-      { x: -7.3, z: -62.0, rotY: 0.28, behavior: 'sign_holder' },
-      { x: -5.1, z: -62.0, rotY: 0.28, behavior: 'sign_holder' },
-      // Deep courtyard cheering arc (z = -62 .. -74)
+      { x: -4.42, z: -59.55, rotY: 0.0, behavior: 'sign_holder' },
+      { x: 4.42, z: -59.55, rotY: 0.0, behavior: 'sign_holder' },
+      { x: 4.52, z: -61.38, rotY: -0.34, behavior: 'sign_holder' },
+      { x: 6.74, z: -60.60, rotY: -0.34, behavior: 'sign_holder' },
+      { x: -7.48, z: -62.07, rotY: 0.36, behavior: 'sign_holder' },
+      { x: -5.28, z: -62.91, rotY: 0.36, behavior: 'sign_holder' },
+      // Deep courtyard cheering arc (positioned clear of Banner 1 & 2 cloth at z = -64.5)
       { x: -11.5, z: -59.5, rotY: 0.45, behavior: 'jump_cheer' },
       { x: 11.4, z: -59.8, rotY: -0.45, behavior: 'clap' },
-      { x: -9.8, z: -64.8, rotY: 0.38, behavior: 'wave_flag' },
-      { x: 9.8, z: -64.8, rotY: -0.38, behavior: 'wave_flag' },
+      { x: -8.9, z: -62.6, rotY: 0.38, behavior: 'wave_flag' },
+      { x: 8.9, z: -62.6, rotY: -0.38, behavior: 'wave_flag' },
       { x: -2.5, z: -63.5, rotY: 0.1, behavior: 'jump_cheer' },
       { x: 2.6, z: -63.8, rotY: -0.1, behavior: 'clap' },
-      { x: 0.4, z: -66.6, rotY: -0.05, behavior: 'sign_holder' },
-      { x: 2.6, z: -66.6, rotY: -0.05, behavior: 'sign_holder' },
+      { x: 0.29, z: -67.09, rotY: -0.06, behavior: 'sign_holder' },
+      { x: 2.65, z: -66.95, rotY: -0.06, behavior: 'sign_holder' },
       { x: -7.8, z: -68.2, rotY: 0.22, behavior: 'jump_cheer' },
       { x: 7.8, z: -68.5, rotY: -0.22, behavior: 'jump_cheer' },
       { x: -4.0, z: -70.5, rotY: 0.12, behavior: 'wave_flag' },

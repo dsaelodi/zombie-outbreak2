@@ -32,6 +32,9 @@ interface ActiveLoop {
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private reverbNode: ConvolverNode | null = null;
+  private reverbSendGain: GainNode | null = null;
   private categoryGains: Partial<Record<AudioCategory, GainNode>> = {};
   private buffers = new Map<SoundId, AudioBuffer>();
   private loadingPromises = new Map<SoundId, Promise<AudioBuffer | null>>();
@@ -110,6 +113,23 @@ export class AudioManager {
     }
   }
 
+  private createImpulseResponse(durationSec = 1.65, decay = 2.8): AudioBuffer | null {
+    if (!this.ctx) return null;
+    const rate = this.ctx.sampleRate;
+    const length = Math.floor(rate * durationSec);
+    const impulse = this.ctx.createBuffer(2, length, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        const t = i / length;
+        const env = Math.pow(1 - t, decay);
+        const earlyBoost = i < rate * 0.045 ? 1.25 : 1.0;
+        data[i] = (Math.random() * 2 - 1) * env * earlyBoost;
+      }
+    }
+    return impulse;
+  }
+
   private ensureContext(): void {
     if (this.ctx) return;
     const AudioCtx =
@@ -119,21 +139,55 @@ export class AudioManager {
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
+
+    // Master dynamics compressor & limiter for punchy, distortion-free mix
+    this.masterCompressor = this.ctx.createDynamicsCompressor();
+    this.masterCompressor.threshold.setValueAtTime(-14, this.ctx.currentTime);
+    this.masterCompressor.knee.setValueAtTime(12, this.ctx.currentTime);
+    this.masterCompressor.ratio.setValueAtTime(4.5, this.ctx.currentTime);
+    this.masterCompressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
+    this.masterCompressor.release.setValueAtTime(0.18, this.ctx.currentTime);
+
     this.masterGain = this.ctx.createGain();
-    this.masterGain.connect(this.ctx.destination);
+    this.masterGain.connect(this.masterCompressor);
+    this.masterCompressor.connect(this.ctx.destination);
+
+    // Stereo algorithmic spatial reverb bus
+    const irBuffer = this.createImpulseResponse(1.6, 3.0);
+    if (irBuffer) {
+      this.reverbNode = this.ctx.createConvolver();
+      this.reverbNode.buffer = irBuffer;
+      this.reverbSendGain = this.ctx.createGain();
+      this.reverbSendGain.gain.value = 0.22;
+      this.reverbNode.connect(this.reverbSendGain);
+      this.reverbSendGain.connect(this.masterGain);
+    }
 
     const categories: AudioCategory[] = ['sfx', 'music', 'ambient', 'ui'];
     for (const cat of categories) {
       const gain = this.ctx.createGain();
       gain.connect(this.masterGain);
+      if (this.reverbNode && (cat === 'sfx' || cat === 'ambient')) {
+        const send = this.ctx.createGain();
+        send.gain.value = cat === 'ambient' ? 0.35 : 0.18;
+        gain.connect(send);
+        send.connect(this.reverbNode);
+      }
       this.categoryGains[cat] = gain;
     }
 
-    const len = Math.floor(this.ctx.sampleRate * 1.5);
+    // Pink-weighted rich noise buffer (smoother and deeper than raw white noise)
+    const len = Math.floor(this.ctx.sampleRate * 2.0);
     const nb = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const ch = nb.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < len; i++) {
-      ch[i] = Math.random() * 2 - 1;
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.96300 * b1 + white * 0.2965164;
+      b2 = 0.57000 * b2 + white * 1.0526913;
+      const pink = (b0 + b1 + b2 + white * 0.1848) * 0.12;
+      ch[i] = Math.max(-1, Math.min(1, white * 0.62 + pink * 0.38));
     }
     this.noiseBuffer = nb;
 
@@ -247,18 +301,30 @@ export class AudioManager {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value =
-      options?.playbackRate ?? (actualId.startsWith('gunshot') ? 0.96 + Math.random() * 0.08 : 1);
+      options?.playbackRate ?? (actualId.startsWith('gunshot') ? 0.95 + Math.random() * 0.1 : 1);
+
+    // Subtle EQ enhancement for sample playback
+    const eqFilter = this.ctx.createBiquadFilter();
+    eqFilter.type = 'lowshelf';
+    eqFilter.frequency.value = 160;
+    eqFilter.gain.value = actualId.startsWith('gunshot') || actualId.startsWith('zombie') ? 3.5 : 1.5;
 
     const gain = this.ctx.createGain();
     gain.gain.value = playVolume;
 
-    source.connect(gain);
+    source.connect(eqFilter);
+    eqFilter.connect(gain);
     gain.connect(categoryGain);
     source.start();
+
+    // Hybrid transient/sub-bass layer on top of OGG sample for high-impact combat audio
+    if (actualId.startsWith('gunshot') || actualId === 'zombie_attack' || actualId === 'zombie_death') {
+      this.procedural.playSfx(actualId, categoryGain, playVolume * 0.38);
+    }
   }
 
   /**
-   * Plays a sound with 3D stereo panning and distance attenuation relative to the camera.
+   * Plays a sound with 3D stereo panning, distance attenuation, and high-frequency air absorption.
    */
   public async playSpatial(
     id: SoundId,
@@ -295,18 +361,25 @@ export class AudioManager {
     );
     const playVolume = entry.defaultVolume * (options?.volume ?? 1) * gainMult;
 
+    // Distance-based lowpass filter for realistic 3D spatial depth
+    const distanceFilter = this.ctx.createBiquadFilter();
+    distanceFilter.type = 'lowpass';
+    distanceFilter.frequency.value = Math.max(650, 1400 + gainMult * 9500);
+
     const panner = this.ctx.createStereoPanner();
     panner.pan.value = pan;
+
+    distanceFilter.connect(panner);
     panner.connect(categoryGain);
 
     if ('proceduralOnly' in entry && entry.proceduralOnly) {
-      this.procedural.playSfx(id, panner, playVolume);
+      this.procedural.playSfx(id, distanceFilter, playVolume);
       return;
     }
 
     const buffer = await this.loadSound(id);
     if (!buffer) {
-      this.procedural.playSfx(id, panner, playVolume);
+      this.procedural.playSfx(id, distanceFilter, playVolume);
       return;
     }
 
@@ -318,7 +391,7 @@ export class AudioManager {
     gain.gain.value = playVolume;
 
     source.connect(gain);
-    gain.connect(panner);
+    gain.connect(distanceFilter);
     source.start();
   }
 
