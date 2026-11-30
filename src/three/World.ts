@@ -43,6 +43,7 @@ export class World {
   private bossArenaHemi: THREE.HemisphereLight | null = null;
   private bossPhase2Active = false;
   private containmentTubes: ContainmentTubeHandle[] = [];
+  private arenaFlames: Array<{ outer: THREE.Mesh; core: THREE.Mesh; phase: number; base: number }> = [];
 
   private disposableTextures: THREE.Texture[] = [];
   private disposableGeometries: THREE.BufferGeometry[] = [];
@@ -103,6 +104,7 @@ export class World {
     this.bossArenaHemi = null;
     this.bossPhase2Active = false;
     this.containmentTubes = [];
+    this.arenaFlames = [];
   }
 
   public loadCampaignCorridor(): void {
@@ -1178,7 +1180,165 @@ export class World {
     this.root.add(sideBeacon);
     this.flickerLights.push({ light: sideBeacon, baseIntensity: 16, speed: 12 });
 
-    this.addAtmosphereParticles(0xfca5a5, 115, -40, -2);
+    this.addArenaChaosOrnaments();
+    this.addAtmosphereParticles(0xffb070, 200, -42, -2);
+  }
+
+  /**
+   * Chaos layer for the legacy (non-ArenaChunk) boss arena: torch ring, braziers, banners,
+   * skull piles, stakes and rubble. Everything stays outside the inner chase radius.
+   */
+  private addArenaChaosOrnaments(): void {
+    let seed = 0x51f15e;
+    const rnd = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const TAU = Math.PI * 2;
+    const CZ = -22;
+
+    const ironMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.45, metalness: 0.8 }));
+    const boneMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xcfc6b0, roughness: 0.9 }));
+    const stoneMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x3a3436, roughness: 0.95 }));
+    const bannerMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6b0f16,
+        emissive: 0x2a0508,
+        emissiveIntensity: 0.6,
+        roughness: 0.92,
+        side: THREE.DoubleSide,
+      })
+    );
+    const flameMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff6b1a,
+        emissive: 0xff4500,
+        emissiveIntensity: 2.0,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    const coreMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xffc233, emissiveIntensity: 2.4 })
+    );
+    this.flickerMats.push(flameMat, coreMat);
+
+    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 3.1, 6));
+    const bowlGeo = this.trackGeo(new THREE.CylinderGeometry(0.4, 0.2, 0.46, 8));
+    const bigBowlGeo = this.trackGeo(new THREE.CylinderGeometry(0.95, 0.55, 0.6, 10));
+    const legGeo = this.trackGeo(new THREE.CylinderGeometry(0.05, 0.07, 1.6, 5));
+    const flameGeo = this.trackGeo(new THREE.ConeGeometry(0.32, 1.25, 7).translate(0, 0.62, 0));
+    const coreGeo = this.trackGeo(new THREE.ConeGeometry(0.17, 0.8, 6).translate(0, 0.4, 0));
+
+    const addFire = (x: number, z: number, big: boolean, tilt: number, withLight: boolean, idx: number): void => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      let flameY: number;
+      if (big) {
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * TAU + 0.5;
+          const leg = new THREE.Mesh(legGeo, ironMat);
+          leg.position.set(Math.cos(a) * 0.42, 0.75, Math.sin(a) * 0.42);
+          leg.rotation.set(-Math.sin(a) * 0.28, 0, Math.cos(a) * 0.28);
+          g.add(leg);
+        }
+        const bowl = new THREE.Mesh(bigBowlGeo, ironMat);
+        bowl.position.y = 1.6;
+        g.add(bowl);
+        flameY = 1.85;
+      } else {
+        const pole = new THREE.Mesh(poleGeo, ironMat);
+        pole.position.y = 1.55;
+        const bowl = new THREE.Mesh(bowlGeo, ironMat);
+        bowl.position.y = 3.2;
+        g.add(pole, bowl);
+        flameY = 3.4;
+      }
+      const sc = big ? 2.1 : 1;
+      const outer = new THREE.Mesh(flameGeo, flameMat);
+      outer.position.y = flameY;
+      outer.scale.setScalar(sc);
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.y = flameY;
+      core.scale.setScalar(sc);
+      g.add(outer, core);
+      g.rotation.z = tilt;
+      this.root.add(g);
+      this.arenaFlames.push({ outer, core, phase: rnd() * TAU, base: sc });
+
+      if (withLight) {
+        const light = new THREE.PointLight(0xff7a1f, big ? 18 : 12, big ? 28 : 20, 1.6);
+        light.position.set(x, flameY + 0.6, z);
+        this.root.add(light);
+        this.flickerLights.push({ light, baseIntensity: big ? 18 : 12, speed: 11 + idx * 1.7 });
+      }
+    };
+
+    // Pillars sit at angle (i/8)*TAU + 0.35, r = 19
+    const Q = Math.PI / 4;
+    const phase = (a: number): number => (((a - 0.35) % Q) + Q) % Q;
+
+    // 8 big braziers between the pillars
+    for (let k = 0; k < 8; k++) {
+      const a = 0.35 + k * Q + Q / 2;
+      addFire(Math.cos(a) * 17.8, CZ + Math.sin(a) * 17.8, true, 0, k % 2 === 0, k);
+    }
+    // 26 standing torches (some crooked)
+    let idx = 0;
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * TAU + 0.05;
+      const m = phase(a);
+      if (m < 0.1 || m > Q - 0.1 || Math.abs(m - Q / 2) < 0.12) continue;
+      const crooked = rnd() < 0.28 ? (rnd() - 0.5) * 0.6 : 0;
+      addFire(Math.cos(a) * 18.4, CZ + Math.sin(a) * 18.4, false, crooked, idx % 8 === 0, idx);
+      idx++;
+    }
+
+    // Tattered banners
+    const bannerGeo = this.trackGeo(new THREE.PlaneGeometry(2.2, 5).translate(0, -2.5, 0));
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * TAU + 0.2;
+      if (phase(a) < 0.09 || phase(a) > Q - 0.09) continue;
+      const b = new THREE.Mesh(bannerGeo, bannerMat);
+      b.position.set(Math.cos(a) * 20.4, 10.8 + rnd() * 1.4, CZ + Math.sin(a) * 20.4);
+      b.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a));
+      b.rotation.z = (rnd() - 0.5) * 0.12;
+      this.root.add(b);
+    }
+
+    // Skull piles, rubble & stakes ringing the arena
+    const skullGeo = this.trackGeo(new THREE.SphereGeometry(0.2, 8, 6));
+    for (let c = 0; c < 8; c++) {
+      const a = rnd() * TAU;
+      const cx = Math.cos(a) * 18.8;
+      const cz = CZ + Math.sin(a) * 18.8;
+      for (let s = 0; s < 8; s++) {
+        const sk = new THREE.Mesh(skullGeo, boneMat);
+        sk.position.set(cx + (rnd() - 0.5) * 1.4, 0.18 + (s < 5 ? 0 : 0.26), cz + (rnd() - 0.5) * 1.4);
+        sk.rotation.set(rnd() * 0.8, rnd() * TAU, 0);
+        this.root.add(sk);
+      }
+    }
+    const rockGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.5, 0));
+    for (let i = 0; i < 50; i++) {
+      const a = rnd() * TAU;
+      const r = 17.5 + rnd() * 2.6;
+      const s = 0.3 + rnd() * 0.8;
+      const rock = new THREE.Mesh(rockGeo, stoneMat);
+      rock.position.set(Math.cos(a) * r, s * 0.35, CZ + Math.sin(a) * r);
+      rock.rotation.set(rnd() * TAU, rnd() * TAU, rnd() * TAU);
+      rock.scale.set(s, s * 0.8, s);
+      this.root.add(rock);
+    }
+    const spikeGeo = this.trackGeo(new THREE.ConeGeometry(0.16, 2.2, 5));
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * TAU;
+      if (Math.abs(phase(a) - Q / 2) < 0.1) continue;
+      const sp = new THREE.Mesh(spikeGeo, ironMat);
+      sp.position.set(Math.cos(a) * 17.6, 1.0, CZ + Math.sin(a) * 17.6);
+      sp.rotation.set((rnd() - 0.5) * 0.7, rnd() * TAU, (rnd() - 0.5) * 0.7);
+      this.root.add(sp);
+    }
   }
 
   private addVehicles(specs: Array<{ x: number; z: number; r: number; c: number }>): void {
@@ -1250,6 +1410,13 @@ export class World {
     }
     for (const m of this.flickerMats) {
       m.emissiveIntensity = 0.9 + pulse * 1.1;
+    }
+    for (const f of this.arenaFlames) {
+      const k = 0.82 + 0.2 * Math.sin(elapsedSec * (9 + f.phase) + f.phase * 5) + 0.1 * Math.sin(elapsedSec * 23 + f.phase * 11);
+      const sxz = 1.05 - (k - 0.82) * 0.5;
+      const base = f.base;
+      f.outer.scale.set(sxz * base, k * base, sxz * base);
+      f.core.scale.set(sxz * 0.9 * base, k * 0.92 * base, sxz * 0.9 * base);
     }
     if (this.atmospherePoints && this.atmosphereBaseY) {
       const attr = this.atmospherePoints.geometry.getAttribute('position') as THREE.BufferAttribute;

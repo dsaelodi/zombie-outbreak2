@@ -8,6 +8,8 @@ import { ZombieCrowdManager, type CrowdBehaviorState } from './ZombieCrowdManage
  * Circular subterranean colosseum centered at (0, 0, -22) featuring:
  *  - Multi-tier stone stands + GPU-instanced ZombieCrowdManager (600–1,800 spectators)
  *  - Fire braziers, hanging chains & 8 outer stone pillars (safe destabilization outside combat radius r=18)
+ *  - Chaos layer: ~40 torches/braziers, tattered banners, swinging skull cages, bone & skull piles,
+ *    rubble, stakes, stuck swords, toppled columns, blood/scorch/crack floor decal, rising embers
  *  - Entrance Elevator Gate at z = +7.2
  *  - Giant Arena Exit Gate at z = -41.0 opening to sunlit Dawn BINUS Celebration Plaza
  */
@@ -49,6 +51,25 @@ export class ArenaChunk {
   private destabilizeProgress = 0;
   private exitDustProgress = 0;
   private outroDawnFactor = 0;
+
+  // ---- Chaos decor (torches, embers, banners, cages, debris) ----
+  private readonly torchFlames: Array<{
+    outer: THREE.Mesh;
+    core: THREE.Mesh;
+    phase: number;
+    base: number;
+  }> = [];
+  private readonly torchLights: Array<{ light: THREE.PointLight; base: number; phase: number }> = [];
+  private readonly banners: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  private readonly cages: Array<{ group: THREE.Group; phase: number }> = [];
+  private readonly instanced: THREE.InstancedMesh[] = [];
+  private torchOuterMat!: THREE.MeshBasicMaterial;
+  private torchCoreMat!: THREE.MeshBasicMaterial;
+  private glowMat!: THREE.MeshBasicMaterial;
+  private ringMat!: THREE.MeshStandardMaterial;
+  private emberPoints!: THREE.Points;
+  private emberSpeed!: Float32Array;
+  private emberSeed!: Float32Array;
 
   constructor(maxAniso: number, crowdDensity: CrowdDensityLevel, isSoftwareGl: boolean) {
     this.hemiLight = new THREE.HemisphereLight(0x662c35, 0x160b0e, 0.62);
@@ -93,6 +114,7 @@ export class ArenaChunk {
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(0, 0.03, -22);
     this.root.add(ring);
+    this.ringMat = ringMat;
 
     // Multi-tier Colosseum Spectator Stands (radius 21.4 .. 33.8m, leaving south/north gate gaps)
     const standMat = this.tMat(new THREE.MeshStandardMaterial({ color: 0x241e21, roughness: 0.92 }));
@@ -346,9 +368,514 @@ export class ArenaChunk {
     this.outroSunLight.position.set(18, 28, -95);
     this.root.add(this.outroHemiLight, this.outroSunLight);
 
+    // Chaos pass: lots of torches, braziers, banners, cages, bones, rubble, embers
+    this.buildChaosDecor(isSoftwareGl, maxAniso);
+
     // Instanced Spectator Horde
     this.crowdManager = new ZombieCrowdManager(crowdDensity, isSoftwareGl);
     this.root.add(this.crowdManager.root);
+  }
+
+  /**
+   * Adds the "chaos" layer to the arena. Everything here sits OUTSIDE the combat radius
+   * (r > 17) or is flat / tiny floor clutter, and the elevator (south) and exit (north)
+   * approach lanes are kept clear.
+   */
+  private buildChaosDecor(isSoftwareGl: boolean, maxAniso: number): void {
+    // Deterministic RNG so the arena looks identical on every load
+    let seed = 0x2f6e2b1;
+    const rng = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const TAU = Math.PI * 2;
+    const Q = Math.PI / 4;
+    const CZ = -22;
+    const inGate = (x: number, z: number): boolean =>
+      (z > -7 && Math.abs(x) < 8) || (z < -37.5 && Math.abs(x) < 10.5);
+    const pillarPhase = (ang: number): number => (((ang - 0.38) % Q) + Q) % Q;
+    const nearPillar = (ang: number, tol: number): boolean => {
+      const m = pillarPhase(ang);
+      return m < tol || m > Q - tol;
+    };
+    const nearBrazier = (ang: number, tol: number): boolean => Math.abs(pillarPhase(ang) - Q / 2) < tol;
+
+    // ---------- Shared materials ----------
+    const ironMat = this.tMat(new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.45, metalness: 0.8 }));
+    const boneMat = this.tMat(new THREE.MeshStandardMaterial({ color: 0xcfc6b0, roughness: 0.9 }));
+    const stoneMat = this.tMat(new THREE.MeshStandardMaterial({ color: 0x3a3436, roughness: 0.95 }));
+    const steelMat = this.tMat(new THREE.MeshStandardMaterial({ color: 0x8b95a1, roughness: 0.35, metalness: 0.85 }));
+    this.torchOuterMat = this.tMat(
+      new THREE.MeshBasicMaterial({ color: 0xff5a10, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    this.torchCoreMat = this.tMat(
+      new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, depthWrite: false })
+    );
+
+    // Soft orange floor glow under every fire (cheap fake lighting)
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = 128;
+    glowCanvas.height = 128;
+    const gctx = glowCanvas.getContext('2d')!;
+    const gg = gctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    gg.addColorStop(0, 'rgba(255,150,50,0.95)');
+    gg.addColorStop(0.45, 'rgba(255,100,20,0.4)');
+    gg.addColorStop(1, 'rgba(255,60,0,0)');
+    gctx.fillStyle = gg;
+    gctx.fillRect(0, 0, 128, 128);
+    const glowTex = new THREE.CanvasTexture(glowCanvas);
+    glowTex.colorSpace = THREE.SRGBColorSpace;
+    this.texs.push(glowTex);
+    this.glowMat = this.tMat(
+      new THREE.MeshBasicMaterial({
+        map: glowTex,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const glowGeo = this.tGeo(new THREE.PlaneGeometry(1, 1));
+
+    // ---------- Torches & braziers ----------
+    const poleGeo = this.tGeo(new THREE.CylinderGeometry(0.08, 0.11, 3.1, 6));
+    const bowlGeo = this.tGeo(new THREE.CylinderGeometry(0.4, 0.2, 0.46, 8));
+    const legGeo = this.tGeo(new THREE.CylinderGeometry(0.05, 0.07, 1.6, 5));
+    const bigBowlGeo = this.tGeo(new THREE.CylinderGeometry(0.95, 0.55, 0.6, 10));
+    const flameOuterGeo = this.tGeo(new THREE.ConeGeometry(0.32, 1.25, 7).translate(0, 0.62, 0));
+    const flameCoreGeo = this.tGeo(new THREE.ConeGeometry(0.17, 0.8, 6).translate(0, 0.4, 0));
+
+    let lightBudget = isSoftwareGl ? 0 : 8;
+    const addFire = (
+      x: number,
+      z: number,
+      big: boolean,
+      tiltX: number,
+      tiltZ: number,
+      withLight: boolean,
+      yaw = 0
+    ): void => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      let flameY: number;
+      if (big) {
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * TAU + 0.5;
+          const leg = new THREE.Mesh(legGeo, ironMat);
+          leg.position.set(Math.cos(a) * 0.42, 0.75, Math.sin(a) * 0.42);
+          leg.rotation.set(-Math.sin(a) * 0.28, 0, Math.cos(a) * 0.28);
+          g.add(leg);
+        }
+        const bowl = new THREE.Mesh(bigBowlGeo, ironMat);
+        bowl.position.y = 1.6;
+        g.add(bowl);
+        flameY = 1.85;
+      } else {
+        const pole = new THREE.Mesh(poleGeo, ironMat);
+        pole.position.y = 1.55;
+        const bowl = new THREE.Mesh(bowlGeo, ironMat);
+        bowl.position.y = 3.2;
+        g.add(pole, bowl);
+        flameY = 3.4;
+      }
+      const base = big ? 2.1 : 1;
+      const outer = new THREE.Mesh(flameOuterGeo, this.torchOuterMat);
+      outer.position.y = flameY;
+      outer.scale.setScalar(base);
+      const core = new THREE.Mesh(flameCoreGeo, this.torchCoreMat);
+      core.position.y = flameY;
+      core.scale.setScalar(base);
+      g.add(outer, core);
+      g.rotation.set(tiltX, yaw, tiltZ);
+      this.root.add(g);
+      this.torchFlames.push({ outer, core, phase: rng() * TAU, base });
+
+      const glow = new THREE.Mesh(glowGeo, this.glowMat);
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.set(x, 0.05, z);
+      glow.scale.setScalar(big ? 8 : 5.2);
+      this.root.add(glow);
+
+      if (withLight && lightBudget > 0) {
+        lightBudget--;
+        const base2 = big ? 20 : 12;
+        const light = new THREE.PointLight(0xff7a1f, base2, big ? 30 : 20, 1.6);
+        light.position.set(x, flameY + 0.6, z);
+        this.root.add(light);
+        this.torchLights.push({ light, base: base2, phase: rng() * TAU });
+      }
+    };
+
+    // 8 big iron braziers halfway between the stone pillars
+    for (let k = 0; k < 8; k++) {
+      const ang = 0.38 + k * Q + Q / 2;
+      const x = Math.cos(ang) * 17.9;
+      const z = CZ + Math.sin(ang) * 17.9;
+      if (inGate(x, z)) continue;
+      addFire(x, z, true, 0, 0, k % 2 === 0);
+    }
+
+    // 30 standing torches around the combat ring (some crooked, some half-toppled)
+    let torchIdx = 0;
+    for (let i = 0; i < 30; i++) {
+      const ang = (i / 30) * TAU + 0.07;
+      const x = Math.cos(ang) * 18.5;
+      const z = CZ + Math.sin(ang) * 18.5;
+      if (inGate(x, z) || nearPillar(ang, 0.1) || nearBrazier(ang, 0.12)) continue;
+      const crooked = rng() < 0.28;
+      const tx = crooked ? (rng() - 0.5) * 0.6 : 0;
+      const tz = crooked ? (rng() - 0.5) * 0.6 : 0;
+      addFire(x, z, false, tx, tz, torchIdx % 9 === 0);
+      torchIdx++;
+    }
+
+    // Fallen, still-burning torches scattered on the arena floor
+    for (let i = 0; i < 6; i++) {
+      const ang = rng() * TAU;
+      const r = 7 + rng() * 8;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      if (inGate(x, z)) continue;
+      addFire(x, z, false, 0, (rng() < 0.5 ? -1 : 1) * (1.38 + rng() * 0.12), false, rng() * TAU);
+    }
+
+    // ---------- Tattered banners hanging over the stands ----------
+    const bannerCanvas = document.createElement('canvas');
+    bannerCanvas.width = 128;
+    bannerCanvas.height = 256;
+    const bctx = bannerCanvas.getContext('2d')!;
+    bctx.fillStyle = '#4a0d12';
+    bctx.fillRect(0, 0, 128, 256);
+    bctx.strokeStyle = '#b8892f';
+    bctx.lineWidth = 6;
+    bctx.strokeRect(7, 7, 114, 242);
+    bctx.lineWidth = 7;
+    bctx.beginPath();
+    bctx.arc(64, 100, 30, 0, TAU);
+    bctx.moveTo(40, 76);
+    bctx.lineTo(88, 124);
+    bctx.moveTo(88, 76);
+    bctx.lineTo(40, 124);
+    bctx.stroke();
+    bctx.fillStyle = 'rgba(20,0,0,0.35)';
+    for (let i = 0; i < 40; i++) {
+      bctx.fillRect(rng() * 128, rng() * 256, 3 + rng() * 14, 2 + rng() * 6);
+    }
+    bctx.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 5; i++) {
+      bctx.beginPath();
+      bctx.moveTo(i * 26, 256);
+      bctx.lineTo(i * 26 + 13, 256 - (22 + rng() * 40));
+      bctx.lineTo(i * 26 + 26, 256);
+      bctx.fill();
+    }
+    for (let i = 0; i < 4; i++) {
+      bctx.beginPath();
+      bctx.arc(rng() * 128, 140 + rng() * 90, 5 + rng() * 9, 0, TAU);
+      bctx.fill();
+    }
+    bctx.globalCompositeOperation = 'source-over';
+    const bannerTex = new THREE.CanvasTexture(bannerCanvas);
+    bannerTex.colorSpace = THREE.SRGBColorSpace;
+    bannerTex.anisotropy = maxAniso;
+    this.texs.push(bannerTex);
+    const bannerMat = this.tMat(
+      new THREE.MeshStandardMaterial({
+        map: bannerTex,
+        roughness: 0.92,
+        side: THREE.DoubleSide,
+        alphaTest: 0.4,
+        emissive: 0x2a0508,
+        emissiveIntensity: 0.6,
+      })
+    );
+    const bannerGeo = this.tGeo(new THREE.PlaneGeometry(2.3, 5.2).translate(0, -2.6, 0));
+    const beamGeo = this.tGeo(new THREE.BoxGeometry(2.7, 0.16, 0.16));
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * TAU + 0.17;
+      const cx = Math.cos(ang);
+      const cz = Math.sin(ang);
+      const x = cx * 20.1;
+      const z = CZ + cz * 20.1;
+      if (inGate(x, z) || nearPillar(ang, 0.085)) continue;
+      const yaw = Math.atan2(-cx, -cz);
+      const top = 10.6 + rng() * 1.6;
+      const banner = new THREE.Mesh(bannerGeo, bannerMat);
+      banner.position.set(x, top, z);
+      banner.rotation.y = yaw;
+      const beam = new THREE.Mesh(beamGeo, ironMat);
+      beam.position.set(x, top + 0.05, z);
+      beam.rotation.y = yaw;
+      this.root.add(banner, beam);
+      this.banners.push({ mesh: banner, phase: rng() * TAU });
+    }
+
+    // ---------- Swinging gibbet cages with skulls ----------
+    const cageGeo = this.tGeo(new THREE.CylinderGeometry(0.5, 0.42, 1.3, 8, 3, true));
+    const cageMat = this.tMat(
+      new THREE.MeshStandardMaterial({ color: 0x1f2227, metalness: 0.8, roughness: 0.4, wireframe: true })
+    );
+    const hangChainGeo = this.tGeo(new THREE.CylinderGeometry(0.04, 0.04, 3.4, 5));
+    const skullGeo = this.tGeo(new THREE.SphereGeometry(0.2, 8, 6));
+    for (let k = 0; k < 7; k++) {
+      const ang = (k / 7) * TAU + 0.5;
+      const x = Math.cos(ang) * 17.6;
+      const z = CZ + Math.sin(ang) * 17.6;
+      if (inGate(x, z)) continue;
+      const g = new THREE.Group();
+      g.position.set(x, 11.2, z);
+      const chain = new THREE.Mesh(hangChainGeo, ironMat);
+      chain.position.y = -1.7;
+      const cage = new THREE.Mesh(cageGeo, cageMat);
+      cage.position.y = -4.05;
+      const skull = new THREE.Mesh(skullGeo, boneMat);
+      skull.position.y = -4.05;
+      skull.scale.set(1.1, 1.2, 1.2);
+      g.add(chain, cage, skull);
+      this.root.add(g);
+      this.cages.push({ group: g, phase: rng() * TAU });
+    }
+
+    // ---------- Instanced debris ----------
+    const dummy = new THREE.Object3D();
+    const mkInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      count: number,
+      fn: (i: number, d: THREE.Object3D) => void
+    ): void => {
+      const im = new THREE.InstancedMesh(geo, mat, count);
+      for (let i = 0; i < count; i++) {
+        dummy.position.set(0, 0, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        fn(i, dummy);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      this.root.add(im);
+      this.instanced.push(im);
+    };
+    const hide = (d: THREE.Object3D): void => {
+      d.scale.setScalar(0.0001);
+    };
+
+    // Rubble: heavy ring near the walls + small chunks across the floor
+    const rockGeo = this.tGeo(new THREE.DodecahedronGeometry(0.5, 0));
+    mkInst(rockGeo, stoneMat, 120, (i, d) => {
+      const ring = i < 90;
+      const ang = rng() * TAU;
+      const r = ring ? 17.4 + rng() * 2.8 : 4 + rng() * 12;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      const s = ring ? 0.3 + rng() * 0.9 : 0.14 + rng() * 0.26;
+      d.position.set(x, s * 0.35, z);
+      d.rotation.set(rng() * TAU, rng() * TAU, rng() * TAU);
+      d.scale.set(s, s * (0.6 + rng() * 0.5), s);
+      if (inGate(x, z)) hide(d);
+    });
+
+    // Skull piles
+    const pileCenters: Array<{ x: number; z: number }> = [];
+    for (let c = 0; c < 9; c++) {
+      let ang = rng() * TAU;
+      let tries = 0;
+      while (tries < 12 && (inGate(Math.cos(ang) * 18.6, CZ + Math.sin(ang) * 18.6) || nearBrazier(ang, 0.1))) {
+        ang = rng() * TAU;
+        tries++;
+      }
+      pileCenters.push({ x: Math.cos(ang) * 18.8, z: CZ + Math.sin(ang) * 18.8 });
+    }
+    mkInst(skullGeo, boneMat, 9 * 9, (i, d) => {
+      const c = pileCenters[Math.floor(i / 9)];
+      const local = i % 9;
+      const layer = local < 5 ? 0 : local < 8 ? 1 : 2;
+      const x = c.x + (rng() - 0.5) * 1.5;
+      const z = c.z + (rng() - 0.5) * 1.5;
+      d.position.set(x, 0.18 + layer * 0.26, z);
+      d.rotation.set(rng() * 0.8, rng() * TAU, rng() * 0.8);
+      d.scale.set(1, 1.05, 1.12);
+      if (inGate(x, z)) hide(d);
+    });
+
+    // Scattered bones everywhere
+    const boneGeo = this.tGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 5));
+    mkInst(boneGeo, boneMat, 110, (_i, d) => {
+      const ang = rng() * TAU;
+      const r = 5 + rng() * 15.5;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      d.position.set(x, 0.06, z);
+      d.rotation.set(Math.PI / 2 + (rng() - 0.5) * 0.3, rng() * TAU, (rng() - 0.5) * 0.3);
+      d.scale.set(1, 0.5 + rng() * 0.9, 1);
+      if (inGate(x, z)) hide(d);
+    });
+
+    // Sharpened stakes ringing the arena, tilted at random angles
+    const spikeGeo = this.tGeo(new THREE.ConeGeometry(0.16, 2.2, 5));
+    mkInst(spikeGeo, ironMat, 56, (i, d) => {
+      const ang = (i / 56) * TAU + rng() * 0.05;
+      const r = 17.55 + rng() * 0.3;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      d.position.set(x, 1.0, z);
+      d.rotation.set((rng() - 0.5) * 0.7, rng() * TAU, (rng() - 0.5) * 0.7);
+      d.scale.set(1, 0.7 + rng() * 0.7, 1);
+      if (inGate(x, z) || nearBrazier(ang, 0.1)) hide(d);
+    });
+
+    // Swords & broken weapons stuck in the floor
+    const swordGeo = this.tGeo(new THREE.BoxGeometry(0.1, 1.6, 0.03));
+    mkInst(swordGeo, steelMat, 30, (_i, d) => {
+      const ang = rng() * TAU;
+      const r = 6 + rng() * 11.5;
+      const x = Math.cos(ang) * r;
+      const z = CZ + Math.sin(ang) * r;
+      d.position.set(x, 0.62, z);
+      d.rotation.set((rng() - 0.5) * 0.9, rng() * TAU, (rng() - 0.5) * 0.9);
+      if (inGate(x, z)) hide(d);
+    });
+
+    // Toppled stone columns
+    const columnGeo = this.tGeo(new THREE.CylinderGeometry(0.7, 0.82, 5, 8));
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * TAU + 0.62;
+      const x = Math.cos(ang) * 18.9;
+      const z = CZ + Math.sin(ang) * 18.9;
+      if (inGate(x, z) || nearPillar(ang, 0.12)) continue;
+      const col = new THREE.Mesh(columnGeo, stoneMat);
+      col.position.set(x, 0.78, z);
+      col.rotation.set(0, ang + (rng() - 0.5) * 1.2, Math.PI / 2);
+      this.root.add(col);
+    }
+
+    // ---------- Floor decal: scorch marks, blood pools, drag trails, cracks ----------
+    const dc = document.createElement('canvas');
+    dc.width = 1024;
+    dc.height = 1024;
+    const dctx = dc.getContext('2d')!;
+    dctx.clearRect(0, 0, 1024, 1024);
+    // Canvas maps onto a 21 m radius disc (1024 px = 42 m)
+    const inDisc = (): { x: number; y: number } => {
+      const a = rng() * TAU;
+      const r = Math.sqrt(rng()) * 490;
+      return { x: 512 + Math.cos(a) * r, y: 512 + Math.sin(a) * r };
+    };
+    for (let i = 0; i < 16; i++) {
+      const p = inDisc();
+      const rad = 30 + rng() * 70;
+      const gr = dctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, rad);
+      gr.addColorStop(0, 'rgba(0,0,0,0.6)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      dctx.fillStyle = gr;
+      dctx.beginPath();
+      dctx.arc(p.x, p.y, rad, 0, TAU);
+      dctx.fill();
+    }
+    for (let i = 0; i < 26; i++) {
+      const p = inDisc();
+      const rad = 18 + rng() * 55;
+      const gr = dctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, rad);
+      gr.addColorStop(0, 'rgba(125,14,14,0.78)');
+      gr.addColorStop(0.7, 'rgba(90,8,8,0.5)');
+      gr.addColorStop(1, 'rgba(70,5,5,0)');
+      dctx.fillStyle = gr;
+      dctx.beginPath();
+      dctx.arc(p.x, p.y, rad, 0, TAU);
+      dctx.fill();
+    }
+    for (let i = 0; i < 70; i++) {
+      const p = inDisc();
+      dctx.fillStyle = `rgba(105,10,10,${0.4 + rng() * 0.4})`;
+      dctx.beginPath();
+      dctx.arc(p.x, p.y, 2 + rng() * 7, 0, TAU);
+      dctx.fill();
+    }
+    dctx.lineCap = 'round';
+    for (let i = 0; i < 9; i++) {
+      const a = inDisc();
+      const b = inDisc();
+      dctx.strokeStyle = 'rgba(95,10,10,0.55)';
+      dctx.lineWidth = 9 + rng() * 10;
+      dctx.beginPath();
+      dctx.moveTo(a.x, a.y);
+      dctx.quadraticCurveTo((a.x + b.x) / 2 + (rng() - 0.5) * 120, (a.y + b.y) / 2 + (rng() - 0.5) * 120, b.x, b.y);
+      dctx.stroke();
+    }
+    const crack = (x: number, y: number, a: number, len: number, w: number, depth: number): void => {
+      dctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      dctx.lineWidth = w;
+      dctx.beginPath();
+      dctx.moveTo(x, y);
+      let cx = x;
+      let cy = y;
+      let ca = a;
+      const steps = Math.floor(len / 22);
+      for (let s = 0; s < steps; s++) {
+        ca += (rng() - 0.5) * 0.9;
+        cx += Math.cos(ca) * 22;
+        cy += Math.sin(ca) * 22;
+        dctx.lineTo(cx, cy);
+        if (depth > 0 && rng() < 0.16) crack(cx, cy, ca + (rng() < 0.5 ? -1 : 1) * (0.6 + rng() * 0.5), len * 0.45, w * 0.6, depth - 1);
+      }
+      dctx.stroke();
+    };
+    for (let i = 0; i < 14; i++) {
+      const p = inDisc();
+      crack(p.x, p.y, rng() * TAU, 140 + rng() * 220, 2.5 + rng() * 2.5, 2);
+    }
+    const decalTex = new THREE.CanvasTexture(dc);
+    decalTex.colorSpace = THREE.SRGBColorSpace;
+    decalTex.anisotropy = maxAniso;
+    this.texs.push(decalTex);
+    const decal = new THREE.Mesh(
+      this.tGeo(new THREE.CircleGeometry(21, 48)),
+      this.tMat(
+        new THREE.MeshBasicMaterial({
+          map: decalTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        })
+      )
+    );
+    decal.rotation.x = -Math.PI / 2;
+    decal.position.set(0, 0.022, CZ);
+    this.root.add(decal);
+
+    // ---------- Rising embers ----------
+    const emberCount = isSoftwareGl ? 120 : 260;
+    const ePos = new Float32Array(emberCount * 3);
+    this.emberSpeed = new Float32Array(emberCount);
+    this.emberSeed = new Float32Array(emberCount);
+    for (let i = 0; i < emberCount; i++) {
+      const a = rng() * TAU;
+      const r = Math.sqrt(rng()) * 26;
+      ePos[i * 3] = Math.cos(a) * r;
+      ePos[i * 3 + 1] = rng() * 14;
+      ePos[i * 3 + 2] = CZ + Math.sin(a) * r;
+      this.emberSpeed[i] = 0.6 + rng() * 1.8;
+      this.emberSeed[i] = rng() * TAU;
+    }
+    const eGeo = this.tGeo(new THREE.BufferGeometry());
+    eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
+    const eMat = this.tMat(
+      new THREE.PointsMaterial({
+        color: 0xffa040,
+        size: 0.17,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.emberPoints = new THREE.Points(eGeo, eMat);
+    this.emberPoints.frustumCulled = false;
+    this.root.add(this.emberPoints);
   }
 
   private tGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -489,11 +1016,14 @@ export class ArenaChunk {
       this.hemiLight.intensity = 0.62;
       this.spotLight.color.setHex(0xff4d4d);
       this.spotLight.intensity = 26;
+      this.torchOuterMat.color.setHex(0xff5a10);
     } else {
       this.hemiLight.color.setHex(0x991b1b);
       this.hemiLight.intensity = 0.78;
       this.spotLight.color.setHex(0xff2a2a);
       this.spotLight.intensity = 34;
+      // Phase 2: flames turn blood-red and angrier
+      this.torchOuterMat.color.setHex(0xff2a10);
     }
   }
 
@@ -534,11 +1064,69 @@ export class ArenaChunk {
       const flicker = 0.72 + 0.28 * Math.sin(elapsedSec * (9 + i * 2.1));
       fl.intensity = (this.destabilizeActive ? 26 : 17) * flicker;
     }
+
+    this.updateChaosDecor(dtSec, elapsedSec);
+  }
+
+  private updateChaosDecor(dtSec: number, elapsedSec: number): void {
+    const chaos = this.destabilizeActive ? 1 : 0;
+
+    for (const t of this.torchFlames) {
+      const f =
+        0.82 +
+        0.2 * Math.sin(elapsedSec * (9 + t.phase) + t.phase * 5) +
+        0.1 * Math.sin(elapsedSec * 23 + t.phase * 11);
+      const sy = f * (1 + chaos * 0.45) * t.base;
+      const sxz = (1.05 - (f - 0.82) * 0.5) * t.base;
+      t.outer.scale.set(sxz, sy, sxz);
+      t.core.scale.set(sxz * 0.9, sy * 0.92, sxz * 0.9);
+      t.outer.rotation.z = Math.sin(elapsedSec * 5 + t.phase) * 0.08;
+      t.core.rotation.z = Math.sin(elapsedSec * 6.5 + t.phase) * 0.06;
+    }
+
+    for (const tl of this.torchLights) {
+      const n =
+        0.7 +
+        0.3 * Math.sin(elapsedSec * (10 + tl.phase) + tl.phase * 4) +
+        0.1 * Math.sin(elapsedSec * 31 + tl.phase);
+      tl.light.intensity = tl.base * n * (1 + chaos * 0.4);
+    }
+
+    this.glowMat.opacity = 0.42 + 0.1 * Math.sin(elapsedSec * 7.3) + chaos * 0.12;
+    this.ringMat.emissiveIntensity = 1.1 + 0.45 * (0.5 + 0.5 * Math.sin(elapsedSec * 3.2)) + chaos * 0.5;
+
+    const sway = 1 + chaos * 1.2;
+    for (const b of this.banners) {
+      b.mesh.rotation.z = Math.sin(elapsedSec * 0.9 + b.phase) * 0.05 * sway;
+      b.mesh.rotation.x = Math.sin(elapsedSec * 0.6 + b.phase * 1.7) * 0.03 * sway;
+    }
+    for (const c of this.cages) {
+      c.group.rotation.z = Math.sin(elapsedSec * 0.8 + c.phase) * 0.1 * sway;
+      c.group.rotation.x = Math.cos(elapsedSec * 0.65 + c.phase) * 0.06 * sway;
+    }
+
+    const attr = this.emberPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const rise = 1 + chaos * 0.9;
+    for (let i = 0; i < this.emberSpeed.length; i++) {
+      let y = arr[i * 3 + 1] + this.emberSpeed[i] * rise * dtSec;
+      if (y > 14) y = 0.3;
+      arr[i * 3 + 1] = y;
+      arr[i * 3] += Math.sin(elapsedSec * 0.8 + this.emberSeed[i]) * 0.35 * dtSec;
+      arr[i * 3 + 2] += Math.cos(elapsedSec * 0.7 + this.emberSeed[i]) * 0.3 * dtSec;
+    }
+    attr.needsUpdate = true;
   }
 
   public dispose(): void {
     this.crowdManager.dispose();
     this.binusScene.dispose();
+    for (const im of this.instanced) im.dispose();
+    this.instanced.length = 0;
+    this.torchFlames.length = 0;
+    this.torchLights.length = 0;
+    this.banners.length = 0;
+    this.cages.length = 0;
     for (const g of this.geos) g.dispose();
     for (const m of this.mats) m.dispose();
     for (const t of this.texs) t.dispose();
