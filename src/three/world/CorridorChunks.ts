@@ -76,6 +76,10 @@ function makeCanvasTex(
 export class CorridorChunks {
   public readonly root = new THREE.Group();
   private readonly tracker = new AssetTracker();
+  private readonly stageChunks: THREE.Group[] = [];
+  private readonly stageChunkBounds: THREE.Box3[] = [];
+  private readonly viewFrustum = new THREE.Frustum();
+  private readonly viewProjectionMatrix = new THREE.Matrix4();
 
   // Animated environment elements
   private pulseLights: THREE.PointLight[] = [];
@@ -147,9 +151,46 @@ export class CorridorChunks {
     rimLight.position.set(14, 16, -240);
     this.root.add(rimLight);
 
+    let stageStart = this.root.children.length;
     this.buildStage1AbandonedVillage(maxAniso);
+    this.stageChunks.push(this.groupStageChildren(stageStart, 'stage-1'));
+
+    stageStart = this.root.children.length;
     this.buildStage2CursedForest(maxAniso);
+    this.stageChunks.push(this.groupStageChildren(stageStart, 'stage-2'));
+
+    stageStart = this.root.children.length;
     this.buildStage3UndergroundFacility(maxAniso);
+    this.stageChunks.push(this.groupStageChildren(stageStart, 'stage-3'));
+  }
+
+  private groupStageChildren(startIndex: number, name: string): THREE.Group {
+    const chunk = new THREE.Group();
+    chunk.name = name;
+    const children = this.root.children.slice(startIndex);
+    for (const child of children) {
+      this.root.remove(child);
+      chunk.add(child);
+    }
+    this.root.add(chunk);
+    this.stageChunkBounds.push(new THREE.Box3().setFromObject(chunk));
+    return chunk;
+  }
+
+  public updateRenderVisibility(camera: THREE.Camera): void {
+    camera.updateMatrixWorld(true);
+    this.viewFrustum.setFromProjectionMatrix(
+      this.viewProjectionMatrix.multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse
+      )
+    );
+
+    for (let i = 0; i < this.stageChunks.length; i++) {
+      const bounds = this.stageChunkBounds[i];
+      this.stageChunks[i].visible =
+        bounds !== undefined && !bounds.isEmpty() && this.viewFrustum.intersectsBox(bounds);
+    }
   }
 
   private sharedBloodDecalMat: THREE.MeshBasicMaterial | null = null;

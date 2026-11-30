@@ -38,6 +38,7 @@ export class GrandOutroController {
     this.shot2AudioFired = false;
     this.shot4AudioFired = false;
 
+    cameraRig.setRenderDistance(620);
     cameraRig.setWalkBobState(false, 0);
     cameraRig.setChaseSprintState(false, 0);
     cameraRig.setTargetFov(null);
@@ -61,6 +62,7 @@ export class GrandOutroController {
     this.endCardEmitted = false;
     if (cameraRig) {
       cameraRig.setCinematicPose(false);
+      cameraRig.setRenderDistance();
       cameraRig.setCameraState('NORMAL_FPS', this.events);
     }
     if (wasActive) {

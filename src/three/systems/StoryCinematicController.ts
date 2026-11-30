@@ -101,6 +101,7 @@ export class StoryCinematicController {
     callbacks: StoryCinematicCallbacks
   ): void {
     this.cleanup(scene, cameraRig, callbacks);
+    cameraRig.setRenderDistance(620);
     this.activeKind = 'opening';
     this.stageIndex = 0;
     this.elapsedSec = 0;
@@ -126,6 +127,7 @@ export class StoryCinematicController {
     callbacks: StoryCinematicCallbacks
   ): void {
     this.cleanup(scene, cameraRig, callbacks);
+    cameraRig.setRenderDistance(620);
     const intro = getStagePreInvasionIntro(stageIndex);
     this.activeKind = 'stage_intro';
     this.stageIndex = stageIndex;
@@ -645,5 +647,6 @@ export class StoryCinematicController {
     callbacks?.onSetFacilityAlarm?.(false);
     callbacks?.onSetExposure?.(1.15);
     cameraRig?.setCinematicPose(false);
+    cameraRig?.setRenderDistance();
   }
 }

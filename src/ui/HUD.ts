@@ -31,7 +31,6 @@ export class HUD implements IScreen {
 
   private healthBarEl: HTMLElement | null = null;
   private healthTextEl: HTMLElement | null = null;
-  private stageHeaderEl: HTMLElement | null = null;
   private objectiveEl: HTMLElement | null = null;
   private timerEl: HTMLElement | null = null;
   private scoreEl: HTMLElement | null = null;
@@ -119,6 +118,7 @@ export class HUD implements IScreen {
   private loreActive = false;
   private elevatorCanSkip = false;
   private storyBannerTimer = 0;
+  private lastStoryBannerKey = '';
   private phase2BannerTimer = 0;
 
   private wheelOverlay: WeaponWheelOverlay;
@@ -202,13 +202,10 @@ export class HUD implements IScreen {
           </div>
         </div>
 
-        <!-- Top-Center: Stage, Wave Objective & Boss Health -->
+        <!-- Top-Center: Objective & Boss Health -->
         <div class="flex flex-col items-center gap-2">
           <div class="bg-[#0c0f12]/88 border border-white/12 px-5 py-2.5 text-center min-w-[300px]">
-            <div data-stage-header class="text-[11px] uppercase tracking-[0.18em] text-[#d97706] font-semibold">
-              Stage ${stage.id} · ${stage.name}
-            </div>
-            <div class="flex items-center justify-center gap-4 mt-1">
+            <div class="flex items-center justify-center gap-4">
               <span data-objective class="font-display text-xl font-bold text-white uppercase tracking-wide">
                 ${stage.objectiveLabel}
               </span>
@@ -218,12 +215,6 @@ export class HUD implements IScreen {
                 ${stage.timeLimitSec !== null ? formatTime(stage.timeLimitSec) : ''}
               </span>
             </div>
-          </div>
-
-          <!-- Dynamic Story Banner (Non-Intrusive Top-Center Notification) -->
-          <div data-story-banner class="hidden bg-[#0e090a]/92 border-y border-[#d97706] px-6 py-2 text-center shadow-lg transition-opacity duration-300 max-w-lg">
-            <div data-story-banner-title class="font-horror text-xl md:text-2xl text-white uppercase tracking-wider"></div>
-            <div data-story-banner-sub class="text-xs font-mono-num text-[#d97706] uppercase tracking-widest mt-0.5"></div>
           </div>
 
           <!-- Stage 4 Unified King Boss Health Bar -->
@@ -256,6 +247,13 @@ export class HUD implements IScreen {
           <button type="button" data-action="pause" class="btn-secondary px-4 py-2 text-xs font-bold">
             Pause
           </button>
+        </div>
+      </div>
+
+      <div data-story-banner class="hidden fixed inset-x-0 bottom-20 z-35 flex justify-center px-4 pointer-events-none transition-opacity duration-300">
+        <div class="w-full max-w-xl bg-[#0e090a]/95 border border-[#d97706] px-5 py-3 text-center shadow-lg">
+          <div data-story-banner-title class="font-horror text-base md:text-lg text-white uppercase tracking-wider"></div>
+          <div data-story-banner-sub class="text-[11px] font-mono-num text-[#d97706] uppercase tracking-widest mt-0.5"></div>
         </div>
       </div>
 
@@ -374,12 +372,12 @@ export class HUD implements IScreen {
       </div>
 
       <!-- Boss Phase Banner -->
-      <div data-phase2-banner class="hidden fixed inset-x-0 top-24 z-35 flex flex-col items-center justify-center pointer-events-none px-6 text-center transition-opacity duration-500">
-        <div class="bg-[#0b0203]/92 border-y-2 border-[#dc2626] px-10 py-5 shadow-[0_0_50px_rgba(220,38,38,0.55)] max-w-2xl">
-          <div data-phase2-sub class="text-xs font-mono-num uppercase tracking-[0.32em] text-[#fca5a5] font-bold mb-1">
+      <div data-phase2-banner class="hidden fixed inset-x-0 bottom-28 z-35 flex flex-col items-center justify-center pointer-events-none px-4 text-center transition-opacity duration-500">
+        <div class="bg-[#0b0203]/92 border border-[#dc2626] px-6 py-3 shadow-[0_0_32px_rgba(220,38,38,0.4)] max-w-xl w-full">
+          <div data-phase2-sub class="text-[11px] font-mono-num uppercase tracking-[0.2em] text-[#fca5a5] font-bold mb-1">
             PHASE 2 — AWAKENED
           </div>
-          <div data-phase2-name class="font-horror text-4xl md:text-5xl text-[#ef4444] uppercase drop-shadow-[0_4px_18px_rgba(220,38,38,0.85)]">
+          <div data-phase2-name class="font-horror text-2xl md:text-3xl text-[#ef4444] uppercase drop-shadow-[0_4px_18px_rgba(220,38,38,0.85)]">
             THE KING
           </div>
         </div>
@@ -501,7 +499,6 @@ export class HUD implements IScreen {
     this.hitmarkerEl = root.querySelector('[data-hitmarker]');
     this.healthBarEl = root.querySelector('[data-health-bar]');
     this.healthTextEl = root.querySelector('[data-health-text]');
-    this.stageHeaderEl = root.querySelector('[data-stage-header]');
     this.objectiveEl = root.querySelector('[data-objective]');
     this.timerEl = root.querySelector('[data-timer]');
     this.scoreEl = root.querySelector('[data-score]');
@@ -647,9 +644,13 @@ export class HUD implements IScreen {
         }
       }),
       this.events.on('story:banner', ({ label, sublabel, tone, durationSec }) => {
-        this.storyBannerTimer = durationSec ?? 3.5;
+        const bannerKey = JSON.stringify([label, sublabel, tone]);
+        if (bannerKey === this.lastStoryBannerKey && this.storyBannerTimer > 0) return;
+        this.lastStoryBannerKey = bannerKey;
+        this.storyBannerTimer = durationSec ?? 2.5;
         if (this.storyBannerTitleEl) this.storyBannerTitleEl.textContent = label;
         if (this.storyBannerSubEl) this.storyBannerSubEl.textContent = sublabel ?? '';
+        this.storyBannerSubEl?.classList.toggle('hidden', !sublabel);
         if (this.storyBannerEl) {
           const borderColor =
             tone === 'danger' ? '#dc2626' : tone === 'ending' ? '#fbbf24' : '#d97706';
@@ -983,10 +984,6 @@ export class HUD implements IScreen {
               : '#ef4444';
         }
 
-        const currStage = this.getStage();
-        if (this.stageHeaderEl) {
-          this.stageHeaderEl.textContent = `Stage ${currStage.id} · ${currStage.name}`;
-        }
         if (this.objectiveEl) {
           this.objectiveEl.textContent =
             data.objectiveBanner && data.objectiveBanner.length > 0

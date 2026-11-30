@@ -2133,6 +2133,28 @@ export class Zombie {
     this.rightArmPivot.rotation.set(lerp(-0.88, -2.55, ease), 0, lerp(0, 0.48, ease));
   }
 
+  public animateBossPreChaseRoar(elapsedSec: number): void {
+    const roarPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 10);
+    const stompPulse = Math.pow(Math.max(0, Math.sin(elapsedSec * 7)), 5);
+    this.state = 'walk';
+    this.root.position.y = 0;
+    this.visualGroup.position.set(0, stompPulse * 0.11, 0);
+    this.visualGroup.rotation.set(0, Math.sin(elapsedSec * 4) * 0.035, 0);
+    this.torsoPivot.rotation.set(-0.18 - roarPulse * 0.36, Math.sin(elapsedSec * 5) * 0.06, 0);
+    this.headPivot.rotation.set(-0.18 - roarPulse * 0.48, Math.sin(elapsedSec * 6) * 0.12, 0.08);
+    this.leftArmPivot.rotation.set(-2.0 - roarPulse * 0.48, 0, -0.28 - roarPulse * 0.2);
+    this.rightArmPivot.rotation.set(-1.85 - roarPulse * 0.52, 0, 0.28 + roarPulse * 0.2);
+    this.leftLegPivot.rotation.x = stompPulse * 0.12;
+    this.rightLegPivot.rotation.x = -stompPulse * 0.08;
+
+    if (this.bossCoreMesh) {
+      this.bossCoreMesh.scale.setScalar(1.18 + roarPulse * 0.2);
+    }
+    for (const mat of this.phase2GlowMats) {
+      mat.emissiveIntensity = 2.2 + roarPulse * 1.3;
+    }
+  }
+
   /**
    * Beat 4 near-capture terrifying forward lunge & reaching mutated claws behind fleeing survivor.
    */

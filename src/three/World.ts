@@ -143,6 +143,10 @@ export class World {
     return this.campaignCorridor !== null;
   }
 
+  public updateRenderVisibility(camera: THREE.Camera): void {
+    this.campaignCorridor?.updateRenderVisibility(camera);
+  }
+
   public isArenaLoaded(): boolean {
     return this.arenaChunk !== null;
   }

@@ -1128,12 +1128,12 @@ export class Game {
           },
         }
       );
-      this.renderer.render(this.scene, this.cameraRig.camera);
+      this.renderFrame();
       return;
     }
 
     if (this.mode === 'paused') {
-      this.renderer.render(this.scene, this.cameraRig.camera);
+      this.renderFrame();
       return;
     }
 
@@ -1144,7 +1144,7 @@ export class Game {
         this.cameraRig,
         this.getStoryCinematicCallbacks()
       );
-      this.renderer.render(this.scene, this.cameraRig.camera);
+      this.renderFrame();
       return;
     }
 
@@ -1163,7 +1163,7 @@ export class Game {
       );
       this.cameraRig.update(dtSec);
       this.effectsSystem.update(this.scene, dtSec);
-      this.renderer.render(this.scene, this.cameraRig.camera);
+      this.renderFrame();
       return;
     }
 
@@ -1173,7 +1173,7 @@ export class Game {
       this.grandOutro.update(dtSec, this.cameraRig, this.getGrandOutroCallbacks());
       this.cameraRig.update(dtSec);
       this.effectsSystem.update(this.scene, dtSec);
-      this.renderer.render(this.scene, this.cameraRig.camera);
+      this.renderFrame();
       return;
     }
 
@@ -1184,7 +1184,7 @@ export class Game {
     if (input.pauseTriggered) {
       this.setWeaponWheelOpen(false);
       this.events.emit('pose:pause_gesture', {});
-      this.renderer.render(this.scene, this.cameraRig.camera);
+      this.renderFrame();
       return;
     }
 
@@ -1247,7 +1247,6 @@ export class Game {
 
     if (
       this.chaseController.isActive() &&
-      this.stageCompletionDelayTimer < 0 &&
       !this.stage4Cinematic.isActive()
     ) {
       const chaseRes = this.chaseController.update(
@@ -1489,6 +1488,11 @@ export class Game {
       });
     }
 
+    this.renderFrame();
+  }
+
+  private renderFrame(): void {
+    this.world.updateRenderVisibility(this.cameraRig.camera);
     this.renderer.render(this.scene, this.cameraRig.camera);
   }
 

@@ -102,6 +102,7 @@ export class Stage4CinematicController {
 
     if (cameraRig) {
       cameraRig.setCinematicPose(false);
+      cameraRig.setRenderDistance();
     }
     if (scene && this.dustPoints) {
       scene.remove(this.dustPoints);
@@ -297,6 +298,7 @@ export class Stage4CinematicController {
     callbacks: Stage4CinematicCallbacks
   ): void {
     if (this.mode === 'none' || !this.targetBoss) return;
+    cameraRig.setRenderDistance(620);
     this.elapsedSec += dtSec;
 
     if (this.dustPoints && this.dustVelocities) {

@@ -83,6 +83,15 @@ export class BossChaseController {
   private chaseCompletedEmitted = false;
   private chaseElapsedSec = 0;
   private thirdPersonCameraActive = false;
+  private readonly cameraTransitionDurationSec = 0.65;
+  private readonly chaseStartRoarDurationSec = 1.35;
+  private readonly transitionStartPos = new THREE.Vector3();
+  private readonly transitionStartLookAt = new THREE.Vector3();
+  private readonly transitionEndPos = new THREE.Vector3();
+  private readonly transitionEndLookAt = new THREE.Vector3();
+  private readonly chaseStartBossFrom = new THREE.Vector3();
+  private readonly chaseStartBossTo = new THREE.Vector3(1.2, 0, -9.8);
+  private transitionStartFov = 58;
 
   private readonly playerPos = new THREE.Vector3(0, 1.68, -4.5);
   private readonly aheadTarget = new THREE.Vector3();
@@ -304,7 +313,7 @@ export class BossChaseController {
     boss: Zombie | null,
     aimX: number
   ): ChaseUpdateResult {
-    if (!this.active || !boss || boss.state === 'dead' || boss.cinematicControlled) {
+    if (!this.active || !boss || boss.state === 'dead') {
       if (this.survivor) this.survivor.root.visible = false;
       return {
         active: false,
@@ -318,9 +327,40 @@ export class BossChaseController {
       };
     }
 
+    if (boss.cinematicControlled) {
+      boss.cinematicControlled = false;
+    }
+
     this.stateTimer += dtSec;
     let footstepTriggered = false;
     const cfg = BOSS_PHASE2_TRANSITION_CONFIG;
+
+    if (this.state === 'CHASE_COMPLETION') {
+      const progress = clamp(this.stateTimer / this.cameraTransitionDurationSec, 0, 1);
+      const eased = progress * progress * (3 - 2 * progress);
+      const cameraPos = this._camPos.lerpVectors(
+        this.transitionStartPos,
+        this.transitionEndPos,
+        eased
+      );
+      const lookAt = this._lookAt.lerpVectors(
+        this.transitionStartLookAt,
+        this.transitionEndLookAt,
+        eased
+      );
+      cameraRig.setCinematicPose(
+        true,
+        cameraPos,
+        lookAt,
+        lerp(this.transitionStartFov, 56, eased)
+      );
+
+      if (progress >= 1) {
+        this.finishReturnToCombat(cameraRig);
+        return this.buildResult(cameraRig.getPlayerFeetPosition(), false, false);
+      }
+      return this.buildResult(cameraRig.getPlayerFeetPosition(), false, true);
+    }
 
     // ------------------------------------------------------------------
     // 1. PHASE_2_APPROACH (Fast 1.75s aggressive stalk from -21.5 -> -10.3)
@@ -464,13 +504,53 @@ export class BossChaseController {
     }
 
     // ------------------------------------------------------------------
-    // 4. CHASE_START -> CHASE_ACTIVE (Finite Waypoint Pursuit Route!)
+    // 4. CHASE_START (King roars and visibly winds up before the pursuit)
     // ------------------------------------------------------------------
     if (this.state === 'CHASE_START') {
-      this.state = 'CHASE_ACTIVE';
-      this.stateTimer = 0;
+      const progress = clamp(this.stateTimer / this.chaseStartRoarDurationSec, 0, 1);
+      const eased = progress * progress * (3 - 2 * progress);
+      boss.root.position.lerpVectors(this.chaseStartBossFrom, this.chaseStartBossTo, eased);
+      boss.root.position.y = 0;
+
+      boss.root.rotation.y = Math.atan2(
+        this.playerPos.x - boss.root.position.x,
+        this.playerPos.z - boss.root.position.z
+      );
+      boss.animateBossPreChaseRoar(this.stateTimer);
+
+      const fwd = this.getCurrentSegmentForward();
+      const rightX = -fwd.z;
+      const rightZ = fwd.x;
+      this._camPos.set(
+        this._survPos.x + fwd.x * 2.6 + rightX * 3.4,
+        2.25,
+        this._survPos.z + fwd.z * 2.6 + rightZ * 3.4
+      );
+      this._lookAt.set(
+        lerp(boss.root.position.x, this._survPos.x, 0.22),
+        2.05,
+        lerp(boss.root.position.z, this._survPos.z, 0.22)
+      );
+      cameraRig.setCinematicPose(true, this._camPos, this._lookAt, 60, 0.04, 8.5);
+
+      if (progress >= 1) {
+        this.state = 'CHASE_ACTIVE';
+        this.stateTimer = 0;
+        this.callbacks.onChaseStart?.();
+        this.events.emit('chase:state_changed', {
+          active: true,
+          phase: 'pursuit',
+          state: this.state,
+          label: 'CHASE! AIM & FIRE!',
+        });
+      }
+
+      return this.buildResult(this._survPos.clone(), false, true);
     }
 
+    // ------------------------------------------------------------------
+    // 5. CHASE_ACTIVE (Finite Waypoint Pursuit Route!)
+    // ------------------------------------------------------------------
     if (this.state === 'CHASE_ACTIVE') {
       this.chaseElapsedSec += dtSec;
 
@@ -584,6 +664,7 @@ export class BossChaseController {
     this.thirdPersonCameraActive = true;
 
     const p0 = STAGE4_CHASE_WAYPOINTS[0];
+    const forward = this.getCurrentSegmentForward();
     this.playerPos.set(p0.x, 1.68, p0.z);
     this._survPos.set(p0.x, 0, p0.z);
 
@@ -595,17 +676,40 @@ export class BossChaseController {
       this.survivor.root.position.copy(this._survPos);
     }
 
-    // Place Boss cleanly behind starting waypoint so pursuit reads immediately
-    boss.root.position.set(1.2, 0, -9.8);
-    boss.root.position.y = 0;
+    const cameraDirection = cameraRig.camera.getWorldDirection(this.aheadTarget);
+    this.transitionStartPos.copy(cameraRig.camera.position);
+    this.transitionStartLookAt
+      .copy(cameraRig.camera.position)
+      .addScaledVector(cameraDirection, 10);
+    cameraRig.setCinematicPose(
+      true,
+      this.transitionStartPos,
+      this.transitionStartLookAt,
+      cameraRig.camera.fov,
+      0,
+      8.5
+    );
+
+    this.chaseStartBossFrom.copy(boss.root.position);
+    this.chaseStartBossTo.set(
+      clamp(p0.x - forward.x * 4.6, -13, 13),
+      0,
+      clamp(p0.z - forward.z * 4.6, -33.5, -5)
+    );
+    boss.bossJumpPhase = 'none';
+    boss.bossRecoveryTimer = 0;
+    boss.bossAllowAutoJump = false;
+    boss.cinematicControlled = false;
+    boss.bossState = 'PHASE_2_IDLE';
+    boss.state = 'walk';
 
     cameraRig.setCameraState('BOSS_CHASE_CAMERA', this.events);
-    this.callbacks.onChaseStart?.();
+    this.callbacks.onPhase2Roar?.();
     this.events.emit('chase:state_changed', {
       active: true,
       phase: 'pursuit',
-      state: 'CHASE_ACTIVE',
-      label: 'OUTRUN THE AWAKENED KING!',
+      state: this.state,
+      label: 'THE KING ROARS!',
     });
   }
 
@@ -711,6 +815,7 @@ export class BossChaseController {
    */
   private completeChaseAndReturnToCombat(cameraRig: CameraRig, boss: Zombie | null): void {
     this.state = 'CHASE_COMPLETION';
+    this.stateTimer = 0;
     const finalPt = STAGE4_CHASE_WAYPOINTS[STAGE4_CHASE_WAYPOINTS.length - 1];
     this.playerPos.set(finalPt.x, 1.68, finalPt.z);
 
@@ -722,7 +827,6 @@ export class BossChaseController {
       });
     }
 
-    this.state = 'RETURN_TO_COMBAT';
     this.disposeSurvivorRig();
     this.thirdPersonCameraActive = false;
 
@@ -738,6 +842,8 @@ export class BossChaseController {
       boss.root.position.y = 0;
       boss.bossAllowAutoJump = true;
       boss.cinematicControlled = false;
+      boss.bossJumpPhase = 'none';
+      boss.bossRecoveryTimer = 0;
       boss.bossState = 'PHASE_2_IDLE';
       boss.root.rotation.y = Math.atan2(
         finalPt.x - boss.root.position.x,
@@ -749,16 +855,40 @@ export class BossChaseController {
       );
     }
 
-    // Restore standard FPS camera completely (clear chase sprint, FOV override, cinematic pose)
-    cameraRig.setCinematicPose(false);
-    cameraRig.setTargetFov(null);
+    const cameraDirection = cameraRig.camera.getWorldDirection(this.aheadTarget);
+    this.transitionStartPos.copy(cameraRig.camera.position);
+    this.transitionStartFov = cameraRig.camera.fov;
+    this.transitionStartLookAt
+      .copy(cameraRig.camera.position)
+      .addScaledVector(cameraDirection, 10);
+    this.transitionEndPos.set(finalPt.x, 1.68, finalPt.z);
+    this.transitionEndLookAt.set(
+      boss?.root.position.x ?? finalPt.x,
+      1.65,
+      boss?.root.position.z ?? finalPt.z - 10
+    );
+
+    cameraRig.setCinematicPose(
+      true,
+      this.transitionStartPos,
+      this.transitionStartLookAt,
+      cameraRig.camera.fov
+    );
     cameraRig.setChaseSprintState(false, 0);
     cameraRig.setWalkBobState(false, 0);
     cameraRig.setFreeLookRange(false);
     cameraRig.setBasePosition(finalPt.x, 1.68, finalPt.z);
     cameraRig.setBaseHeadingYaw(facingBossYaw);
-    cameraRig.setCameraState('NORMAL_FPS', this.events);
+    cameraRig.setCameraState('BOSS_COMBAT_FPS', this.events);
+  }
 
+  private finishReturnToCombat(cameraRig: CameraRig): void {
+    cameraRig.setCinematicPose(false);
+    cameraRig.setTargetFov(null);
+    cameraRig.setChaseSprintState(false, 0);
+    cameraRig.setWalkBobState(false, 0);
+    cameraRig.setFreeLookRange(false);
+    cameraRig.setCameraState('NORMAL_FPS', this.events);
     this.active = false;
     this.phase = 'none';
     this.state = 'PHASE_2_COMBAT_ACTIVE';

@@ -6,6 +6,7 @@ A browser-based low-poly 3D first-person zombie survival shooter built with **Ty
 
 ## Features
 
+
 - **Webcam Body & Hand Controls (Local Browser Inference)**:
   - **Right Hand / Wrist (`Pose 16` + `Hand 0`)** steers the crosshair using mirrored right-shoulder-relative coordinates filtered through a micro-deadzone + One-Euro adaptive smoother + trigger-pull stabilization.
   - **Finger-Gun Base + Index Curl (`HandLandmarker` 21 landmarks)**: Form a finger-gun on your right hand (only thumb and index extended; middle, ring, and pinky curled) and pull/hold your index finger (`<= 132°`) to fire continuous full-auto SMG rounds.

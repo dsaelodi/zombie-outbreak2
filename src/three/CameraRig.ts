@@ -23,6 +23,7 @@ export class CameraRig {
   private readonly defaultBasePos = new THREE.Vector3(0, 1.68, 0);
   private readonly basePosition = new THREE.Vector3(0, 1.68, 0);
   private readonly defaultFov = 62;
+  private readonly defaultRenderDistance = 360;
 
   private targetYaw = 0;
   private targetPitch = 0;
@@ -62,7 +63,12 @@ export class CameraRig {
 
   constructor() {
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(this.defaultFov, aspect, 0.08, 220);
+    this.camera = new THREE.PerspectiveCamera(
+      this.defaultFov,
+      aspect,
+      0.08,
+      this.defaultRenderDistance
+    );
     this.camera.position.copy(this.basePosition);
     this.camera.rotation.order = 'YXZ';
   }
@@ -98,6 +104,13 @@ export class CameraRig {
     this.targetFovOverride = fov;
   }
 
+  public setRenderDistance(distance = this.defaultRenderDistance): void {
+    const nextDistance = Math.max(100, distance);
+    if (this.camera.far === nextDistance) return;
+    this.camera.far = nextDistance;
+    this.camera.updateProjectionMatrix();
+  }
+
   public setChaseSprintState(active: boolean, speedNorm = 1): void {
     this.chaseSprintActive = active;
     this.sprintSpeedNorm = active ? Math.max(0, Math.min(1.35, speedNorm)) : 0;
@@ -113,6 +126,7 @@ export class CameraRig {
   }
 
   public setMenuOrbit(elapsedSec: number): void {
+    this.setRenderDistance();
     this.cameraState = 'NORMAL_FPS';
     this.transitionActive = false;
     this.cinematicActive = false;
@@ -136,6 +150,7 @@ export class CameraRig {
   }
 
   public resetForGameplay(): void {
+    this.setRenderDistance();
     this.cameraState = 'NORMAL_FPS';
     this.transitionActive = false;
     this.cinematicActive = false;
