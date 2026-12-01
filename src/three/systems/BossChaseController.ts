@@ -9,6 +9,7 @@ export type ChaseSequencePhase = 'none' | 'pursuit' | 'vulnerability';
 
 export interface BossChaseCallbacks {
   onPhase2Roar?: () => void;
+  onChaseRoar?: () => void;
   onCrowdHysterical?: () => void;
   onJumpPrep?: () => void;
   onJumpLaunch?: () => void;
@@ -84,13 +85,15 @@ export class BossChaseController {
   private chaseElapsedSec = 0;
   private thirdPersonCameraActive = false;
   private readonly cameraTransitionDurationSec = 0.65;
-  private readonly chaseStartRoarDurationSec = 1.35;
+  private readonly chaseStartRoarDurationSec = 0.72;
   private readonly transitionStartPos = new THREE.Vector3();
   private readonly transitionStartLookAt = new THREE.Vector3();
   private readonly transitionEndPos = new THREE.Vector3();
   private readonly transitionEndLookAt = new THREE.Vector3();
   private readonly chaseStartBossFrom = new THREE.Vector3();
   private readonly chaseStartBossTo = new THREE.Vector3(1.2, 0, -9.8);
+  private readonly _chaseTargetCamPos = new THREE.Vector3();
+  private readonly _chaseTargetLookAt = new THREE.Vector3();
   private transitionStartFov = 58;
 
   private readonly playerPos = new THREE.Vector3(0, 1.68, -4.5);
@@ -181,6 +184,23 @@ export class BossChaseController {
 
   public nudgeLateral(delta: number): void {
     this.lateralOffset = clamp(this.lateralOffset + delta, -2.0, 2.0);
+  }
+
+  /**
+   * Builds the survivor runner rig early and briefly exposes it out of frame so
+   * WebGL compiles all MeshStandardMaterial & shadow shaders before CHASE_START.
+   */
+  public prewarmSurvivorRig(scene: THREE.Scene, precompile?: () => void): void {
+    this.attachedScene = scene;
+    this.ensureSurvivorRig(scene);
+    if (!this.survivor) return;
+    const prevVisible = this.survivor.root.visible;
+    const prevPos = this.survivor.root.position.clone();
+    this.survivor.root.position.set(0, -50, 0);
+    this.survivor.root.visible = true;
+    precompile?.();
+    this.survivor.root.position.copy(prevPos);
+    this.survivor.root.visible = prevVisible;
   }
 
   public start(
@@ -395,7 +415,9 @@ export class BossChaseController {
         this.playerPos.x - boss.root.position.x,
         this.playerPos.z - boss.root.position.z
       );
-      boss.setBossConfrontationStance(clamp(this.stateTimer / (cfg.intimidationDurationSec * 0.8), 0, 1));
+      boss.setBossConfrontationStance(
+        clamp(this.stateTimer / Math.max(0.05, cfg.intimidationDurationSec), 0, 1)
+      );
 
       if (!this.intimidationFired) {
         this.intimidationFired = true;
@@ -448,7 +470,15 @@ export class BossChaseController {
         );
       }
 
-      if (this.state === 'PHASE_2_JUMP_PREPARATION' && boss.bossJumpPhase === 'airborne') {
+      // Advance parabolic jump directly here so combatLocked in Game/CombatSystem never stalls it
+      boss.stepBossJump(dtSec);
+
+      if (
+        this.state === 'PHASE_2_JUMP_PREPARATION' &&
+        (boss.bossJumpPhase === 'airborne' ||
+          boss.bossJumpPhase === 'landing' ||
+          boss.bossJumpPhase === 'none')
+      ) {
         this.state = 'PHASE_2_FIRST_JUMP';
         this.stateTimer = 0;
         this.callbacks.onJumpLaunch?.();
@@ -458,7 +488,10 @@ export class BossChaseController {
         });
       }
 
-      if (this.state === 'PHASE_2_FIRST_JUMP' && boss.bossJumpPhase === 'landing') {
+      if (
+        this.state === 'PHASE_2_FIRST_JUMP' &&
+        (boss.bossJumpPhase === 'landing' || boss.bossJumpPhase === 'none')
+      ) {
         this.state = 'PHASE_2_LANDING';
         this.stateTimer = 0;
         if (!this.jumpLandEmitted) {
@@ -497,41 +530,81 @@ export class BossChaseController {
         // Clear any remaining jump phase state cleanly before starting chase
         boss.bossJumpPhase = 'none';
         boss.root.position.y = 0;
-        this.enterChaseStart(cameraRig, boss);
+        this.enterChaseStart(cameraRig, boss, dtSec);
       }
 
       return this.buildResult(cameraRig.getPlayerFeetPosition(), false, true);
     }
 
     // ------------------------------------------------------------------
-    // 4. CHASE_START (King roars and visibly winds up before the pursuit)
+    // 4. CHASE_START (Continuous launch: survivor bolts, King roars & strides into pursuit)
     // ------------------------------------------------------------------
     if (this.state === 'CHASE_START') {
       const progress = clamp(this.stateTimer / this.chaseStartRoarDurationSec, 0, 1);
       const eased = progress * progress * (3 - 2 * progress);
-      boss.root.position.lerpVectors(this.chaseStartBossFrom, this.chaseStartBossTo, eased);
-      boss.root.position.y = 0;
+      this.chaseElapsedSec += dtSec;
 
-      boss.root.rotation.y = Math.atan2(
-        this.playerPos.x - boss.root.position.x,
-        this.playerPos.z - boss.root.position.z
-      );
-      boss.animateBossPreChaseRoar(this.stateTimer);
+      // Survivor immediately accelerates along the escape path instead of standing frozen
+      const escapeRamp = lerp(0.22, 0.72, eased);
+      const reachedEndEarly = this.advanceAlongFiniteWaypoints(dtSec * escapeRamp, aimX);
+      if (this.survivor) {
+        this.survivor.root.visible = true;
+        this.animateRunnerPose(this.chaseElapsedSec);
+      }
 
       const fwd = this.getCurrentSegmentForward();
       const rightX = -fwd.z;
       const rightZ = fwd.x;
-      this._camPos.set(
+
+      // Track behind the fleeing survivor dynamically so handoff into CHASE_ACTIVE is seamless
+      const prevBossX = boss.root.position.x;
+      const prevBossZ = boss.root.position.z;
+      this.chaseStartBossTo.set(
+        clamp(this._survPos.x - fwd.x * 4.6, -13.0, 13.0),
+        0,
+        clamp(this._survPos.z - fwd.z * 4.6, -33.5, -5.0)
+      );
+      boss.root.position.lerpVectors(this.chaseStartBossFrom, this.chaseStartBossTo, eased);
+      boss.root.position.y = 0;
+
+      const bossMovedDist = Math.hypot(
+        boss.root.position.x - prevBossX,
+        boss.root.position.z - prevBossZ
+      );
+      const bossMoveSpeed = dtSec > 0 ? bossMovedDist / dtSec : 0;
+
+      boss.root.rotation.y = Math.atan2(
+        this._survPos.x - boss.root.position.x,
+        this._survPos.z - boss.root.position.z
+      );
+      boss.animateBossPreChaseRoar(this.stateTimer, dtSec, bossMoveSpeed, progress);
+
+      // Smoothly sweep camera from jump-landing angle into third-person chase framing
+      this._chaseTargetCamPos.set(
         this._survPos.x + fwd.x * 2.6 + rightX * 3.4,
         2.25,
         this._survPos.z + fwd.z * 2.6 + rightZ * 3.4
       );
-      this._lookAt.set(
+      this._chaseTargetLookAt.set(
         lerp(boss.root.position.x, this._survPos.x, 0.22),
         2.05,
         lerp(boss.root.position.z, this._survPos.z, 0.22)
       );
-      cameraRig.setCinematicPose(true, this._camPos, this._lookAt, 60, 0.04, 8.5);
+      this._camPos.lerpVectors(this.transitionStartPos, this._chaseTargetCamPos, eased);
+      this._lookAt.lerpVectors(this.transitionStartLookAt, this._chaseTargetLookAt, eased);
+      cameraRig.setCinematicPose(
+        true,
+        this._camPos,
+        this._lookAt,
+        lerp(this.transitionStartFov, 60, eased),
+        0.04,
+        8.5
+      );
+
+      if (reachedEndEarly) {
+        this.completeChaseAndReturnToCombat(cameraRig, boss);
+        return this.buildResult(cameraRig.getPlayerFeetPosition(), false, false);
+      }
 
       if (progress >= 1) {
         this.state = 'CHASE_ACTIVE';
@@ -655,7 +728,7 @@ export class BossChaseController {
     };
   }
 
-  private enterChaseStart(cameraRig: CameraRig, boss: Zombie): void {
+  private enterChaseStart(cameraRig: CameraRig, boss: Zombie, dtSec = 0.016): void {
     this.state = 'CHASE_START';
     this.stateTimer = 0;
     this.chaseElapsedSec = 0;
@@ -674,10 +747,13 @@ export class BossChaseController {
     if (this.survivor) {
       this.survivor.root.visible = true;
       this.survivor.root.position.copy(this._survPos);
+      this.survivor.root.rotation.y = Math.atan2(forward.x, forward.z);
+      this.animateRunnerPose(0);
     }
 
     const cameraDirection = cameraRig.camera.getWorldDirection(this.aheadTarget);
     this.transitionStartPos.copy(cameraRig.camera.position);
+    this.transitionStartFov = cameraRig.camera.fov;
     this.transitionStartLookAt
       .copy(cameraRig.camera.position)
       .addScaledVector(cameraDirection, 10);
@@ -685,7 +761,7 @@ export class BossChaseController {
       true,
       this.transitionStartPos,
       this.transitionStartLookAt,
-      cameraRig.camera.fov,
+      this.transitionStartFov,
       0,
       8.5
     );
@@ -702,14 +778,20 @@ export class BossChaseController {
     boss.cinematicControlled = false;
     boss.bossState = 'PHASE_2_IDLE';
     boss.state = 'walk';
+    boss.root.rotation.y = Math.atan2(
+      this._survPos.x - boss.root.position.x,
+      this._survPos.z - boss.root.position.z
+    );
+    // Drive frame 0 immediately so there is no single-frame pose stall on transition
+    boss.animateBossPreChaseRoar(0, dtSec, BOSS_PHASE2_TRANSITION_CONFIG.chaseSpeed * 0.5, 0);
 
     cameraRig.setCameraState('BOSS_CHASE_CAMERA', this.events);
-    this.callbacks.onPhase2Roar?.();
+    (this.callbacks.onChaseRoar ?? this.callbacks.onPhase2Roar)?.();
     this.events.emit('chase:state_changed', {
       active: true,
       phase: 'pursuit',
       state: this.state,
-      label: 'THE KING ROARS!',
+      label: 'THE KING ROARS — RUN!',
     });
   }
 

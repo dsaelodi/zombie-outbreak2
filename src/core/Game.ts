@@ -898,7 +898,12 @@ export class Game {
       this.chaseController.start(this.cameraRig, bossEntity, this.scene, {
         onBossStep: () => void audioManager.play('boss_slam_impact', { minIntervalMs: 360, volume: 0.42 }),
         onPhase2Roar: () => {
-          void audioManager.play('boss_phase2_roar');
+          void audioManager.play('boss_phase2_roar', { minIntervalMs: 900 });
+          audioManager.triggerArenaCrowdReaction('chase_roar');
+        },
+        onChaseRoar: () => {
+          void audioManager.play('boss_phase2_roar', { minIntervalMs: 900, volume: 0.95 });
+          audioManager.setArenaCrowdState('phase2_chase');
           audioManager.triggerArenaCrowdReaction('chase_roar');
         },
         onCrowdHysterical: () => {
@@ -917,7 +922,6 @@ export class Game {
         },
         onChaseStart: () => {
           audioManager.setArenaCrowdState('phase2_chase');
-          audioManager.triggerArenaCrowdReaction('chase_roar');
         },
         onChaseCompleted: () => {
           audioManager.setArenaCrowdState('phase2_combat');
@@ -932,6 +936,10 @@ export class Game {
           });
           this.emitMissionUpdate();
         },
+      });
+      // Precompile survivor runner shaders ahead of CHASE_START to prevent a first-frame WebGL hitch
+      this.chaseController.prewarmSurvivorRig(this.scene, () => {
+        this.renderer.precompile(this.scene, this.cameraRig.camera);
       });
     }
 
