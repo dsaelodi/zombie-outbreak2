@@ -120,6 +120,10 @@ export class MainMenu implements IScreen {
             PLAY
           </button>
 
+          <a href="https://zombieoutbreak1.ai.studio/" target="_blank" rel="noopener noreferrer" data-action="story-mode" class="btn-secondary w-full px-6 py-3.5 text-center text-sm font-bold tracking-[0.1em]">
+            STORY MODE · ZOMBIE OUTBREAK 1
+          </a>
+
           <div data-menu-secondary class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 transition-all duration-500">
             <button type="button" data-action="howto" class="btn-secondary px-4 py-3.5 text-sm font-bold tracking-[0.1em]">
               How to Play
