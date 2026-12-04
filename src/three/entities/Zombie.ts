@@ -1377,6 +1377,21 @@ export class Zombie {
     callbacks?.onBossTelegraph?.('NIGHTMARE LEAP INCOMING');
   }
 
+  /**
+   * Advances the Boss parabolic jump state machine externally (e.g. from BossChaseController)
+   * so scripted/third-person jump sequences never freeze when combatLocked skips Zombie.update().
+   */
+  public stepBossJump(
+    dtSec: number,
+    callbacks?: Pick<ZombieUpdateCallbacks, 'onBossJumpLaunch' | 'onBossJumpLand'>
+  ): BossJumpPhase {
+    if (this.variant !== 'boss' || this.state === 'dead' || this.bossJumpPhase === 'none') {
+      return this.bossJumpPhase;
+    }
+    this.updateBossJump(dtSec, callbacks ?? {});
+    return this.bossJumpPhase;
+  }
+
   public setRoyalCommandPose(u: number): void {
     if (this.variant !== 'boss') return;
     const t = clamp(u, 0, 1);
@@ -1667,12 +1682,12 @@ export class Zombie {
 
     // Boss Phase 1 & Phase 2 Combat Abilities
     if (this.variant === 'boss') {
-      if (this.bossJumpPhase !== 'none') {
-        this.updateBossJump(dtSec, callbacks);
+      if (options?.bossExternalMoveHandled) {
         return;
       }
 
-      if (options?.bossExternalMoveHandled) {
+      if (this.bossJumpPhase !== 'none') {
+        this.updateBossJump(dtSec, callbacks);
         return;
       }
 
@@ -1891,7 +1906,10 @@ export class Zombie {
     );
   }
 
-  private updateBossJump(dtSec: number, callbacks: ZombieUpdateCallbacks): void {
+  private updateBossJump(
+    dtSec: number,
+    callbacks: Partial<Pick<ZombieUpdateCallbacks, 'onBossJumpLaunch' | 'onBossJumpLand'>>
+  ): void {
     this.bossJumpTimer -= dtSec;
 
     if (this.bossJumpPhase === 'anticipation') {
@@ -2133,19 +2151,81 @@ export class Zombie {
     this.rightArmPivot.rotation.set(lerp(-0.88, -2.55, ease), 0, lerp(0, 0.48, ease));
   }
 
-  public animateBossPreChaseRoar(elapsedSec: number): void {
-    const roarPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 10);
-    const stompPulse = Math.pow(Math.max(0, Math.sin(elapsedSec * 7)), 5);
+  public animateBossPreChaseRoar(
+    elapsedSec: number,
+    dtSec = 0.016,
+    moveSpeed = 0,
+    progress01 = 0.5
+  ): void {
+    const safeDt = Math.max(0.001, dtSec);
+    const p = clamp(progress01, 0, 1);
+    const roarEnv = Math.sin(p * Math.PI);
+    const roarPulse =
+      0.35 + 0.65 * (0.5 + 0.5 * Math.sin(elapsedSec * 12)) * Math.max(0.35, roarEnv);
+    // Smoothly pitch forward into sprint posture during the final 40% of the roar wind-up
+    const forwardLeanBlend = clamp((p - 0.6) / 0.4, 0, 1);
+
+    // Sync leg stride continuously to actual movement speed so Boss never slides with frozen feet
+    const strideRate = Math.max(4.6, moveSpeed * 1.9);
+    this.stridePhase += safeDt * strideRate;
+    const stride = Math.sin(this.stridePhase);
+    const stepBounce = Math.abs(stride) * (moveSpeed > 0.2 ? 0.09 : 0.05);
+    const legAmp = moveSpeed > 0.2 ? clamp(0.35 + moveSpeed * 0.06, 0.35, 0.7) : 0.26;
+
     this.state = 'walk';
     this.root.position.y = 0;
-    this.visualGroup.position.set(0, stompPulse * 0.11, 0);
-    this.visualGroup.rotation.set(0, Math.sin(elapsedSec * 4) * 0.035, 0);
-    this.torsoPivot.rotation.set(-0.18 - roarPulse * 0.36, Math.sin(elapsedSec * 5) * 0.06, 0);
-    this.headPivot.rotation.set(-0.18 - roarPulse * 0.48, Math.sin(elapsedSec * 6) * 0.12, 0.08);
-    this.leftArmPivot.rotation.set(-2.0 - roarPulse * 0.48, 0, -0.28 - roarPulse * 0.2);
-    this.rightArmPivot.rotation.set(-1.85 - roarPulse * 0.52, 0, 0.28 + roarPulse * 0.2);
-    this.leftLegPivot.rotation.x = stompPulse * 0.12;
-    this.rightLegPivot.rotation.x = -stompPulse * 0.08;
+
+    const blendRate = 12;
+    this.visualGroup.position.x = damp(this.visualGroup.position.x, 0, blendRate, safeDt);
+    this.visualGroup.position.y = damp(this.visualGroup.position.y, stepBounce, blendRate, safeDt);
+    this.visualGroup.position.z = damp(this.visualGroup.position.z, 0, blendRate, safeDt);
+    this.visualGroup.rotation.x = damp(this.visualGroup.rotation.x, 0, blendRate, safeDt);
+    this.visualGroup.rotation.y = damp(
+      this.visualGroup.rotation.y,
+      Math.sin(elapsedSec * 5) * 0.04,
+      blendRate,
+      safeDt
+    );
+    this.visualGroup.rotation.z = damp(this.visualGroup.rotation.z, 0, blendRate, safeDt);
+
+    const targetTorsoX = lerp(-0.16 - roarPulse * 0.32, 0.12, forwardLeanBlend);
+    const targetTorsoY = -stride * 0.12;
+    const targetTorsoZ = Math.cos(this.stridePhase * 0.5) * 0.05;
+    this.torsoPivot.rotation.x = damp(this.torsoPivot.rotation.x, targetTorsoX, blendRate, safeDt);
+    this.torsoPivot.rotation.y = damp(this.torsoPivot.rotation.y, targetTorsoY, blendRate, safeDt);
+    this.torsoPivot.rotation.z = damp(this.torsoPivot.rotation.z, targetTorsoZ, blendRate, safeDt);
+
+    const targetHeadX = lerp(-0.18 - roarPulse * 0.42, -0.1, forwardLeanBlend);
+    const targetHeadY = Math.sin(elapsedSec * 6) * 0.1;
+    this.headPivot.rotation.x = damp(this.headPivot.rotation.x, targetHeadX, blendRate, safeDt);
+    this.headPivot.rotation.y = damp(this.headPivot.rotation.y, targetHeadY, blendRate, safeDt);
+    this.headPivot.rotation.z = damp(this.headPivot.rotation.z, 0.08, blendRate, safeDt);
+
+    const targetLeftArmX = lerp(
+      -1.95 - roarPulse * 0.45,
+      -1.25 - stride * 0.55,
+      forwardLeanBlend
+    );
+    const targetRightArmX = lerp(
+      -1.8 - roarPulse * 0.48,
+      -1.15 + stride * 0.55,
+      forwardLeanBlend
+    );
+    const targetLeftArmZ = lerp(-0.3 - roarPulse * 0.18, -0.22, forwardLeanBlend);
+    const targetRightArmZ = lerp(0.3 + roarPulse * 0.18, 0.22, forwardLeanBlend);
+    this.leftArmPivot.rotation.x = damp(this.leftArmPivot.rotation.x, targetLeftArmX, blendRate, safeDt);
+    this.leftArmPivot.rotation.y = damp(this.leftArmPivot.rotation.y, 0, blendRate, safeDt);
+    this.leftArmPivot.rotation.z = damp(this.leftArmPivot.rotation.z, targetLeftArmZ, blendRate, safeDt);
+    this.rightArmPivot.rotation.x = damp(this.rightArmPivot.rotation.x, targetRightArmX, blendRate, safeDt);
+    this.rightArmPivot.rotation.y = damp(this.rightArmPivot.rotation.y, 0, blendRate, safeDt);
+    this.rightArmPivot.rotation.z = damp(this.rightArmPivot.rotation.z, targetRightArmZ, blendRate, safeDt);
+
+    this.leftLegPivot.rotation.x = damp(this.leftLegPivot.rotation.x, stride * legAmp, 14, safeDt);
+    this.leftLegPivot.rotation.y = damp(this.leftLegPivot.rotation.y, 0, 14, safeDt);
+    this.leftLegPivot.rotation.z = damp(this.leftLegPivot.rotation.z, 0, 14, safeDt);
+    this.rightLegPivot.rotation.x = damp(this.rightLegPivot.rotation.x, -stride * legAmp, 14, safeDt);
+    this.rightLegPivot.rotation.y = damp(this.rightLegPivot.rotation.y, 0, 14, safeDt);
+    this.rightLegPivot.rotation.z = damp(this.rightLegPivot.rotation.z, 0, 14, safeDt);
 
     if (this.bossCoreMesh) {
       this.bossCoreMesh.scale.setScalar(1.18 + roarPulse * 0.2);
@@ -2540,25 +2620,74 @@ export class Zombie {
     const stride = Math.sin(this.stridePhase);
     const stepLift = Math.abs(stride);
 
-    // Strictly upright body frame: slight forward athletic predator lean, zero cumulative pitch!
-    this.root.position.y = 0;
-    this.visualGroup.rotation.set(0, 0, 0);
-    this.visualGroup.position.set(0, stepLift * 0.08, 0);
-
-    this.torsoPivot.rotation.x = lerp(0.10, -0.14, clamp(roarPulse01, 0, 1));
-    this.torsoPivot.rotation.y = -stride * 0.14;
-    this.torsoPivot.rotation.z = Math.cos(this.stridePhase * 0.5) * 0.045;
-
-    // Strong counter-driven leg stride synced to world movement speed
-    this.leftLegPivot.rotation.set(stride * 0.72, 0, 0);
-    this.rightLegPivot.rotation.set(-stride * 0.72, 0, 0);
-
-    // Natural counter-swinging shoulders + claw reach & mid-pursuit roars
+    const safeDt = Math.max(0.001, dtSec);
+    const blendRate = 13;
     const reach = clamp(reachPulse01, 0, 1);
     const roar = clamp(roarPulse01, 0, 1);
-    this.headPivot.rotation.set(lerp(-0.08, -0.34, roar), Math.sin(this.animTime * 2.2) * 0.07, 0.05);
-    this.leftArmPivot.rotation.set(lerp(-0.92 - reach * 0.45 - stride * 0.65, -2.05, roar), 0, -0.22);
-    this.rightArmPivot.rotation.set(lerp(-0.82 - reach * 0.4 + stride * 0.65, -1.95, roar), 0, 0.22);
+
+    // Strictly upright body frame: damped transition into athletic predator lean (zero snap)
+    this.root.position.y = 0;
+    this.visualGroup.rotation.x = damp(this.visualGroup.rotation.x, 0, blendRate, safeDt);
+    this.visualGroup.rotation.y = damp(this.visualGroup.rotation.y, 0, blendRate, safeDt);
+    this.visualGroup.rotation.z = damp(this.visualGroup.rotation.z, 0, blendRate, safeDt);
+    this.visualGroup.position.x = damp(this.visualGroup.position.x, 0, blendRate, safeDt);
+    this.visualGroup.position.y = damp(this.visualGroup.position.y, stepLift * 0.08, blendRate, safeDt);
+    this.visualGroup.position.z = damp(this.visualGroup.position.z, 0, blendRate, safeDt);
+
+    this.torsoPivot.rotation.x = damp(
+      this.torsoPivot.rotation.x,
+      lerp(0.10, -0.14, roar),
+      blendRate,
+      safeDt
+    );
+    this.torsoPivot.rotation.y = damp(this.torsoPivot.rotation.y, -stride * 0.14, blendRate, safeDt);
+    this.torsoPivot.rotation.z = damp(
+      this.torsoPivot.rotation.z,
+      Math.cos(this.stridePhase * 0.5) * 0.045,
+      blendRate,
+      safeDt
+    );
+
+    // Strong counter-driven leg stride synced to world movement speed
+    this.leftLegPivot.rotation.x = damp(this.leftLegPivot.rotation.x, stride * 0.72, 16, safeDt);
+    this.leftLegPivot.rotation.y = damp(this.leftLegPivot.rotation.y, 0, 16, safeDt);
+    this.leftLegPivot.rotation.z = damp(this.leftLegPivot.rotation.z, 0, 16, safeDt);
+    this.rightLegPivot.rotation.x = damp(this.rightLegPivot.rotation.x, -stride * 0.72, 16, safeDt);
+    this.rightLegPivot.rotation.y = damp(this.rightLegPivot.rotation.y, 0, 16, safeDt);
+    this.rightLegPivot.rotation.z = damp(this.rightLegPivot.rotation.z, 0, 16, safeDt);
+
+    // Natural counter-swinging shoulders + claw reach & mid-pursuit roars
+    this.headPivot.rotation.x = damp(
+      this.headPivot.rotation.x,
+      lerp(-0.08, -0.34, roar),
+      blendRate,
+      safeDt
+    );
+    this.headPivot.rotation.y = damp(
+      this.headPivot.rotation.y,
+      Math.sin(this.animTime * 2.2) * 0.07,
+      blendRate,
+      safeDt
+    );
+    this.headPivot.rotation.z = damp(this.headPivot.rotation.z, 0.05, blendRate, safeDt);
+
+    this.leftArmPivot.rotation.x = damp(
+      this.leftArmPivot.rotation.x,
+      lerp(-0.92 - reach * 0.45 - stride * 0.65, -2.05, roar),
+      blendRate,
+      safeDt
+    );
+    this.leftArmPivot.rotation.y = damp(this.leftArmPivot.rotation.y, 0, blendRate, safeDt);
+    this.leftArmPivot.rotation.z = damp(this.leftArmPivot.rotation.z, -0.22, blendRate, safeDt);
+
+    this.rightArmPivot.rotation.x = damp(
+      this.rightArmPivot.rotation.x,
+      lerp(-0.82 - reach * 0.4 + stride * 0.65, -1.95, roar),
+      blendRate,
+      safeDt
+    );
+    this.rightArmPivot.rotation.y = damp(this.rightArmPivot.rotation.y, 0, blendRate, safeDt);
+    this.rightArmPivot.rotation.z = damp(this.rightArmPivot.rotation.z, 0.22, blendRate, safeDt);
 
     if (this.bossCoreMesh) {
       this.bossCoreMesh.scale.setScalar(1.15 + 0.18 * Math.sin(this.animTime * 4.5));
